@@ -1,0 +1,6 @@
+{
+  "name": "Laci — POS Kasir",
+  "description": "Aplikasi Point of Sale (POS) kasir profesional online-first dengan fitur grosir, modifier, promo mix & match, split payment, loyalitas poin, dan cetak struk thermal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,377 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized POS cashier, manager, or admin profile mapped by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN", "MANAGER", "CASHIER"] },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "lastLoginAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["email", "name", "role", "isActive"]
+    },
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Operational store settings, printer width, QRIS/transfer details, loyalty points, and order counters.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "storeName": { "type": "string", "maxLength": 100 },
+        "storeTagline": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 300 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "whatsappAdmin": { "type": "string", "maxLength": 32 },
+        "logoUrl": { "type": "string", "maxLength": 100000 },
+        "receiptLogoUrl": { "type": "string", "maxLength": 100000 },
+        "qrisImageUrl": { "type": "string", "maxLength": 100000 },
+        "bankName": { "type": "string", "maxLength": 64 },
+        "accountNumber": { "type": "string", "maxLength": 64 },
+        "accountHolder": { "type": "string", "maxLength": 100 },
+        "receiptFooter": { "type": "string", "maxLength": 300 },
+        "paperWidth": { "type": "string", "enum": ["58mm", "80mm"] },
+        "autoCutEnabled": { "type": "boolean" },
+        "isOpen": { "type": "boolean" },
+        "isPointsEnabled": { "type": "boolean" },
+        "pointsEarnRate": { "type": "number" },
+        "pointsRedeemRate": { "type": "number" },
+        "minPointRedemption": { "type": "number" },
+        "lastNumber": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      }
+    },
+    "Category": {
+      "title": "Category",
+      "description": "POS menu category with optional portion builder / batch modifier configuration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "sortOrder": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "batchModifierEnabled": { "type": "boolean" },
+        "batchModifierGroupId": { "type": "string", "maxLength": 128 },
+        "batchModifierRequired": { "type": "boolean" },
+        "batchModifierMinSelection": { "type": "number" },
+        "batchModifierMaxSelection": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["name", "sortOrder", "isActive"]
+    },
+    "ModifierGroup": {
+      "title": "ModifierGroup",
+      "description": "Modifier options (toppings, spice levels, seasoning/bumbu) with optional per-option stock.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "selectionType": { "type": "string", "enum": ["SINGLE", "MULTIPLE"] },
+        "minSelection": { "type": "number" },
+        "maxSelection": { "type": "number" },
+        "isRequired": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "items": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["name", "isRequired", "isActive", "items"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Menu item with SKU, stock count, wholesale price tiers, and modifier group references.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "sku": { "type": "string", "maxLength": 64 },
+        "description": { "type": "string", "maxLength": 500 },
+        "price": { "type": "number" },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "imageUrl": { "type": "string", "maxLength": 100000 },
+        "isActive": { "type": "boolean" },
+        "isAvailable": { "type": "boolean" },
+        "stockEnabled": { "type": "boolean" },
+        "stock": { "type": "number" },
+        "wholesaleTiers": { "type": "array" },
+        "modifierGroupIds": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["name", "price", "categoryId", "isActive", "isAvailable"]
+    },
+    "Promo": {
+      "title": "Promo",
+      "description": "Automatic cart promo rule such as Pair Pricing / Mix & Match / Bundle Discount with grouping mode, period, priority, and tenant isolation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 500 },
+        "type": { "type": "string", "enum": ["MIX_MATCH", "PAIR_PRICING", "BUNDLE_DISCOUNT"] },
+        "groupingMode": { "type": "string", "enum": ["INDIVIDUAL_PRODUCT", "SHARED_MIX_MATCH"] },
+        "isActive": { "type": "boolean" },
+        "eligibleCategoryIds": { "type": "array" },
+        "eligibleProductIds": { "type": "array" },
+        "minTotalQuantity": { "type": "number" },
+        "promoPricePerItem": { "type": "number" },
+        "discountType": { "type": "string", "enum": ["PERCENTAGE", "FIXED_AMOUNT"] },
+        "discountValue": { "type": "number" },
+        "startAt": { "type": "string", "maxLength": 64 },
+        "endAt": { "type": "string", "maxLength": 64 },
+        "priority": { "type": "number" },
+        "conflictPolicy": { "type": "string", "enum": ["EXCLUSIVE", "HIGHEST_PRIORITY"] },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["name", "type", "isActive"]
+    },
+    "PromotionTransactionSnapshot": {
+      "title": "PromotionTransactionSnapshot",
+      "description": "Immutable transaction-level promotion snapshot preserving applied unit counts, normal/promo pricing, per-product breakdown, and savings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "transactionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "promotionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "promotionName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "promotionType": { "type": "string", "enum": ["MIX_MATCH", "PAIR_PRICING", "BUNDLE_DISCOUNT"] },
+        "groupingMode": { "type": "string", "enum": ["INDIVIDUAL_PRODUCT", "SHARED_MIX_MATCH"] },
+        "promoUnitPrice": { "type": "number" },
+        "normalPriceSnapshot": { "type": "number" },
+        "promoQuantity": { "type": "number" },
+        "normalQuantity": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "finalAmount": { "type": "number" },
+        "priority": { "type": "number" },
+        "startAt": { "type": "string", "maxLength": 64 },
+        "endAt": { "type": "string", "maxLength": 64 },
+        "itemBreakdown": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "transactionId",
+        "promotionId",
+        "tenantId",
+        "promotionName",
+        "groupingMode",
+        "promoUnitPrice",
+        "normalPriceSnapshot",
+        "promoQuantity",
+        "normalQuantity",
+        "discountAmount",
+        "finalAmount",
+        "createdAt"
+      ]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Loyalty member identified by WhatsApp number.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "whatsapp": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "pointsBalance": { "type": "number" },
+        "totalSpent": { "type": "number" },
+        "visitCount": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["name", "whatsapp", "pointsBalance"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Completed or incoming web POS order record with validated arithmetic totals and promotion snapshots.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orderNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "source": { "type": "string", "enum": ["WEB", "POS"] },
+        "status": { "type": "string", "enum": ["PENDING", "CONFIRMED", "PREPARING", "READY", "COMPLETED", "CANCELLED", "VOIDED"] },
+        "customer": { "type": "object" },
+        "serviceType": { "type": "string", "enum": ["DINE_IN", "TAKEAWAY", "DELIVERY"] },
+        "deliveryAreaName": { "type": "string", "maxLength": 120 },
+        "deliveryAreaId": { "type": "string", "maxLength": 128 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "promoDiscount": { "type": "number" },
+        "manualDiscount": { "type": "number" },
+        "promotionSnapshots": { "type": "array" },
+        "deliveryFee": { "type": "number" },
+        "total": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "QRIS", "BANK_TRANSFER", "MULTI"] },
+        "amountPaid": { "type": "number" },
+        "change": { "type": "number" },
+        "splitPayments": { "type": "array" },
+        "cashierName": { "type": "string", "maxLength": 100 },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "pointsEarned": { "type": "number" },
+        "pointsRedeemed": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["orderNumber", "source", "status", "customer", "serviceType", "items", "subtotal", "discount", "deliveryFee", "total", "paymentMethod", "amountPaid", "change", "createdAt"]
+    },
+    "HeldOrder": {
+      "title": "HeldOrder",
+      "description": "Parked cart transaction awaiting recall by cashiers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "total": { "type": "number" },
+        "heldAt": { "type": "string", "maxLength": 64 },
+        "heldBy": { "type": "string", "maxLength": 100 },
+        "items": { "type": "array" }
+      },
+      "required": ["note", "total", "heldAt", "items"]
+    },
+    "PointLedgerEntry": {
+      "title": "PointLedgerEntry",
+      "description": "Immutable loyalty point earn/redeem ledger entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["EARN", "REDEEM"] },
+        "pointsDelta": { "type": "number" },
+        "pointsUsed": { "type": "number" },
+        "discountValue": { "type": "number" },
+        "adminId": { "type": "string", "maxLength": 128 },
+        "adminName": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["customerId", "createdAt"]
+    },
+    "AnalyticsDaily": {
+      "title": "AnalyticsDaily",
+      "description": "Daily sales summary metrics keyed by YYYY-MM-DD.",
+      "type": "object",
+      "properties": {
+        "dateKey": { "type": "string", "maxLength": 16 },
+        "totalRevenue": { "type": "number" },
+        "totalOrders": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["dateKey", "totalRevenue", "totalOrders"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only operational audit log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "entityType": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "actorId": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 100 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["action", "entityType", "createdAt"]
+    },
+    "CatalogAuxRecord": {
+      "title": "CatalogAuxRecord",
+      "description": "Supporting catalog records: uniqueness locks, banners, delivery areas, rewards, platform links.",
+      "type": "object",
+      "properties": {
+        "createdAt": { "type": "string", "maxLength": 64 }
+      }
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Staff & admin RBAC directory mapped by Firebase Auth UID."
+    },
+    "/repositories/{repoId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StoreSettings" },
+      "description": "LACI repository store settings ('general') and sequential receipt counter ('orderCounter')."
+    },
+    "/repositories/{repoId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "LACI repository menu categories and portion builder settings."
+    },
+    "/repositories/{repoId}/modifierGroups/{groupId}": {
+      "schema": { "$ref": "#/entities/ModifierGroup" },
+      "description": "LACI repository modifier groups and per-option stock counts."
+    },
+    "/repositories/{repoId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "LACI repository POS products with wholesale tiers and inventory."
+    },
+    "/repositories/{repoId}/product_names/{nameKey}": {
+      "schema": { "$ref": "#/entities/CatalogAuxRecord" },
+      "description": "LACI repository product name uniqueness index."
+    },
+    "/repositories/{repoId}/product_skus/{skuKey}": {
+      "schema": { "$ref": "#/entities/CatalogAuxRecord" },
+      "description": "LACI repository product SKU uniqueness index."
+    },
+    "/repositories/{repoId}/promos/{promoId}": {
+      "schema": { "$ref": "#/entities/Promo" },
+      "description": "LACI repository Pair Pricing / Mix & Match / Bundle Discount promotional pricing rules."
+    },
+    "/repositories/{repoId}/promotionSnapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/PromotionTransactionSnapshot" },
+      "description": "LACI repository immutable promotion transaction snapshots."
+    },
+    "/repositories/{repoId}/deliveryAreas/{areaId}": {
+      "schema": { "$ref": "#/entities/CatalogAuxRecord" },
+      "description": "LACI repository delivery zones and fees."
+    },
+    "/repositories/{repoId}/banners/{bannerId}": {
+      "schema": { "$ref": "#/entities/CatalogAuxRecord" },
+      "description": "LACI repository promotional banners."
+    },
+    "/repositories/{repoId}/platformLinks/{linkId}": {
+      "schema": { "$ref": "#/entities/CatalogAuxRecord" },
+      "description": "LACI repository online marketplace and delivery links."
+    },
+    "/repositories/{repoId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "LACI repository loyalty customers indexed by WhatsApp."
+    },
+    "/repositories/{repoId}/pointLedger/{txId}": {
+      "schema": { "$ref": "#/entities/PointLedgerEntry" },
+      "description": "LACI repository append-only point transaction ledger."
+    },
+    "/repositories/{repoId}/pointRedemptions/{redeemId}": {
+      "schema": { "$ref": "#/entities/PointLedgerEntry" },
+      "description": "LACI repository point discount redemption records."
+    },
+    "/repositories/{repoId}/rewards/{rewardId}": {
+      "schema": { "$ref": "#/entities/CatalogAuxRecord" },
+      "description": "LACI repository redeemable loyalty rewards."
+    },
+    "/repositories/{repoId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "LACI repository completed POS transactions and incoming online orders."
+    },
+    "/repositories/{repoId}/heldOrders/{holdId}": {
+      "schema": { "$ref": "#/entities/HeldOrder" },
+      "description": "LACI repository temporarily held POS orders awaiting recall."
+    },
+    "/repositories/{repoId}/analyticsDaily/{dateKey}": {
+      "schema": { "$ref": "#/entities/AnalyticsDaily" },
+      "description": "LACI repository daily sales aggregates."
+    },
+    "/repositories/{repoId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "LACI repository append-only operational audit logs."
+    }
+  }
+}
