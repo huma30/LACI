@@ -64,47 +64,47 @@ test('resolveTenantId falls back to laci and trims non-empty tenant ids', () => 
 });
 
 test('role access to Admin Panel and tabs strictly isolates CASHIER and MANAGER', () => {
-  assert.equal(canAccessAdminPanel(ownerProfile, false), true);
-  assert.equal(canAccessAdminPanel(adminProfile, false), true);
-  assert.equal(canAccessAdminPanel(managerProfile, false), true);
-  assert.equal(canAccessAdminPanel(cashierProfile, false), false);
-  assert.equal(canAccessAdminPanel({ ...adminProfile, isActive: false }, false), false);
-  assert.equal(canAccessAdminPanel(null, false), false);
-  assert.equal(canAccessAdminPanel(null, true), true);
+  assert.equal(canAccessAdminPanel(ownerProfile), true);
+  assert.equal(canAccessAdminPanel(adminProfile), true);
+  assert.equal(canAccessAdminPanel(managerProfile), true);
+  assert.equal(canAccessAdminPanel(cashierProfile), false);
+  assert.equal(canAccessAdminPanel({ ...adminProfile, isActive: false }), false);
+  assert.equal(canAccessAdminPanel(null), false);
+  assert.equal(canAccessAdminPanel(null), false);
 
-  assert.deepEqual(getAllowedAdminTabs(cashierProfile, false), []);
-  assert.deepEqual(getAllowedAdminTabs(managerProfile, false), [
+  assert.deepEqual(getAllowedAdminTabs(cashierProfile), []);
+  assert.deepEqual(getAllowedAdminTabs(managerProfile), [
     'OVERVIEW',
     'ORDERS',
     'PRODUCTS',
     'CATEGORIES',
     'PROMOS',
   ]);
-  assert.equal(getAllowedAdminTabs(adminProfile, false).includes('STAFF'), true);
-  assert.equal(getAllowedAdminTabs(ownerProfile, false).includes('SETTINGS'), true);
+  assert.equal(getAllowedAdminTabs(adminProfile).includes('STAFF'), true);
+  assert.equal(getAllowedAdminTabs(ownerProfile).includes('SETTINGS'), true);
 });
 
 test('operational permissions isolate MANAGER from settings, deletes, and voiding', () => {
-  assert.equal(canManageStoreSettings(managerProfile, false), false);
-  assert.equal(canManageCatalogMaster(managerProfile, false), false);
-  assert.equal(canAdjustOperationalStock(managerProfile, false), true);
-  assert.equal(canEditPromos(managerProfile, false), true);
-  assert.equal(canDeletePromos(managerProfile, false), false);
-  assert.equal(canCancelOrVoidOrder(managerProfile, false), false);
+  assert.equal(canManageStoreSettings(managerProfile), false);
+  assert.equal(canManageCatalogMaster(managerProfile), false);
+  assert.equal(canAdjustOperationalStock(managerProfile), true);
+  assert.equal(canEditPromos(managerProfile), true);
+  assert.equal(canDeletePromos(managerProfile), false);
+  assert.equal(canCancelOrVoidOrder(managerProfile), false);
   assert.equal(
-    getAllowedOrderStatusOptionsForRole(managerProfile, false).includes('CANCELLED'),
+    getAllowedOrderStatusOptionsForRole(managerProfile).includes('CANCELLED'),
     false
   );
 
-  assert.equal(canManageStoreSettings(adminProfile, false), true);
-  assert.equal(canManageCatalogMaster(adminProfile, false), true);
-  assert.equal(canCancelOrVoidOrder(adminProfile, false), true);
+  assert.equal(canManageStoreSettings(adminProfile), true);
+  assert.equal(canManageCatalogMaster(adminProfile), true);
+  assert.equal(canCancelOrVoidOrder(adminProfile), true);
   assert.equal(
-    getAllowedOrderStatusOptionsForRole(ownerProfile, false).includes('CANCELLED'),
+    getAllowedOrderStatusOptionsForRole(ownerProfile).includes('CANCELLED'),
     true
   );
-  assert.equal(canSeedCatalog(cashierProfile, false), false);
-  assert.equal(canSeedCatalog(adminProfile, false), true);
+  assert.equal(canSeedCatalog(cashierProfile), false);
+  assert.equal(canSeedCatalog(adminProfile), true);
 });
 
 test('OWNER cannot be modified, deactivated, or deleted by ADMIN or MANAGER', () => {
