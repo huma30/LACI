@@ -158,7 +158,7 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
   const canCancelOrders = canCancelOrVoidOrder(adminProfile);
   const allowedOrderStatusValues = useMemo(
     () => getAllowedOrderStatusOptionsForRole(adminProfile),
-    [adminProfile, isFreeAccess]
+    [adminProfile]
   );
   const assignableStaffRoles = useMemo(
     () => getAssignableStaffRoles(adminProfile?.role),
