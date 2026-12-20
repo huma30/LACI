@@ -449,7 +449,18 @@ service cloud.firestore {
       allow update: if isLaciRepo(repoId) && isValidId(productId) && isValidProduct(incoming()) && (
         isAdmin()
         || (
+          isManagerOrAbove()
+          && incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'isAvailable', 'updatedAt'])
+        )
+        || (
           isCashierOrAbove()
+          && get(adminDocPath(request.auth.uid)).data.role == 'CASHIER'
+          && existing().stockEnabled == true
+          && incoming().stockEnabled == true
+          && incoming().stock is number
+          && existing().stock is number
+          && incoming().stock <= existing().stock
+          && incoming().isAvailable == (incoming().stock > 0)
           && incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'isAvailable', 'updatedAt'])
         )
       );
