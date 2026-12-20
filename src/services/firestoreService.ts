@@ -464,27 +464,17 @@ export const FirestoreService = {
             throw new Error(`Grup modifier ${gid} tidak ditemukan. Muat ulang katalog sebelum checkout.`);
           }
           const gData = snap.data() as ModifierGroup;
-          let changed = false;
-          const updatedItems = (gData.items || []).map((modItem) => {
+          for (const modItem of gData.items || []) {
             const used = modDeductions[`${gid}:${modItem.id}`] || 0;
             if (used > 0 && modItem.stockEnabled === true) {
-              changed = true;
-              const curr = Math.max(0, Math.floor(Number(modItem.stock) || 0));
-              if (!Number.isInteger(used) || used <= 0 || curr < used) {
-                throw new Error(`Stok modifier "${modItem.name}" tidak mencukupi. Stok tersedia: ${curr}.`);
+              const currentStock = Math.max(0, Math.floor(Number(modItem.stock) || 0));
+              if (!Number.isInteger(used) || used <= 0 || currentStock < used) {
+                throw new Error(`Stok modifier "${modItem.name}" tidak mencukupi. Stok tersedia: ${currentStock}.`);
               }
-              const next = curr - used;
-              return {
-                ...modItem,
-                stock: next,
-                isAvailable: next > 0,
-                status: next > 0 ? 'AVAILABLE' : 'SOLD_OUT',
-              };
+              throw new Error(
+                `Modifier "${modItem.name}" menggunakan stok terpisah yang belum didukung oleh aturan keamanan saat ini. Nonaktifkan stok modifier atau lakukan penyesuaian skema terlebih dahulu.`
+              );
             }
-            return modItem;
-          });
-          if (changed) {
-            tx.update(snap.ref, { items: updatedItems, updatedAt: now });
           }
         }
 
