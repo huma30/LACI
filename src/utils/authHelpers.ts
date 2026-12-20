@@ -62,8 +62,7 @@ export function getRoleDisplayLabel(role?: Role | null): string {
 }
 
 export function canAccessAdminPanel(
-  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  _isFreeAccess: boolean
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null
 ): boolean {
   if (!profile || !profile.isActive) return false;
   return (
@@ -74,8 +73,7 @@ export function canAccessAdminPanel(
 }
 
 export function getAllowedAdminTabs(
-  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  _isFreeAccess: boolean
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null
 ): AdminTab[] {
   if (!profile || !profile.isActive) return [];
 
@@ -92,8 +90,7 @@ export function getAllowedAdminTabs(
 }
 
 export function canManageStoreSettings(
-  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  _isFreeAccess: boolean
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null
 ): boolean {
   return Boolean(
     profile?.isActive &&
@@ -102,8 +99,7 @@ export function canManageStoreSettings(
 }
 
 export function canManageCatalogMaster(
-  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  _isFreeAccess: boolean
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null
 ): boolean {
   return Boolean(
     profile?.isActive &&
@@ -112,8 +108,7 @@ export function canManageCatalogMaster(
 }
 
 export function canAdjustOperationalStock(
-  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  _isFreeAccess: boolean
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null
 ): boolean {
   return Boolean(
     profile?.isActive &&
@@ -124,8 +119,7 @@ export function canAdjustOperationalStock(
 }
 
 export function canEditPromos(
-  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  _isFreeAccess: boolean
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null
 ): boolean {
   return Boolean(
     profile?.isActive &&
@@ -136,8 +130,7 @@ export function canEditPromos(
 }
 
 export function canDeletePromos(
-  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  _isFreeAccess: boolean
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null
 ): boolean {
   return Boolean(
     profile?.isActive &&
@@ -146,8 +139,7 @@ export function canDeletePromos(
 }
 
 export function canCancelOrVoidOrder(
-  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  _isFreeAccess: boolean
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null
 ): boolean {
   return Boolean(
     profile?.isActive &&
@@ -156,8 +148,7 @@ export function canCancelOrVoidOrder(
 }
 
 export function getAllowedOrderStatusOptionsForRole(
-  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  _isFreeAccess: boolean
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null
 ): OrderStatus[] {
   const operational: OrderStatus[] = [
     'PENDING',
@@ -166,7 +157,7 @@ export function getAllowedOrderStatusOptionsForRole(
     'READY',
     'COMPLETED',
   ];
-  if (canCancelOrVoidOrder(profile, false)) {
+  if (canCancelOrVoidOrder(profile)) {
     return [...operational, 'CANCELLED'];
   }
   return operational;
@@ -254,8 +245,7 @@ export function shouldInitializeFirestoreData(params: {
 }
 
 export function canSeedCatalog(
-  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  _isFreeAccess: boolean
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null
 ): boolean {
   return Boolean(
     profile?.isActive &&
