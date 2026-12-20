@@ -14,7 +14,6 @@ import {
   getAllowedAdminTabs,
   getAllowedOrderStatusOptionsForRole,
   getAssignableStaffRoles,
-  isDevFreeAccessEnabled,
   isOwnerUser,
   mapFirebaseAuthErrorMessage,
   OWNER_EMAIL,
@@ -56,11 +55,10 @@ const cashierProfile: AdminUser = {
   isActive: true,
 };
 
-test('isDevFreeAccessEnabled only allows free access in DEV unless disabled', () => {
-  assert.equal(isDevFreeAccessEnabled({ DEV: true }), true);
-  assert.equal(isDevFreeAccessEnabled({ DEV: true, VITE_DEV_FREE_ACCESS: 'true' }), true);
-  assert.equal(isDevFreeAccessEnabled({ DEV: true, VITE_DEV_FREE_ACCESS: 'false' }), false);
-  assert.equal(isDevFreeAccessEnabled({ DEV: false }), false);
+test('Free Access is disabled in every environment', () => {
+  // The compatibility guard must fail closed regardless of environment flags.
+  assert.equal(isDevFreeAccessEnabled({ DEV: true }), false);
+  assert.equal(isDevFreeAccessEnabled({ DEV: true, VITE_DEV_FREE_ACCESS: 'true' }), false);
   assert.equal(isDevFreeAccessEnabled({ DEV: false, VITE_DEV_FREE_ACCESS: 'true' }), false);
 });
 
