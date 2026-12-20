@@ -127,6 +127,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         (adminSnap) => {
           if (adminSnap.exists()) {
             const raw = adminSnap.data() as Omit<AdminUser, 'id'>;
+            const validRole = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'CASHIER'].includes(raw.role);
+            if (
+              raw.uid !== user.uid ||
+              !user.email ||
+              raw.email?.trim().toLowerCase() !== user.email.trim().toLowerCase() ||
+              !validRole
+            ) {
+              void rejectSessionWithoutFreeAccessFallback(
+                'Profil staf tidak cocok dengan identitas akun. Hubungi Owner untuk pemeriksaan.',
+                true
+              );
+              return;
+            }
             if (!raw.isActive) {
               void rejectSessionWithoutFreeAccessFallback(
                 'Akun kasir/admin Anda saat ini dinonaktifkan oleh Owner/Admin.',
