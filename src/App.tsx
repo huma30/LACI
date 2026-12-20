@@ -16,7 +16,6 @@ const AppRouter: React.FC = () => {
     pendingVerificationEmail,
     adminProfile,
     currentUser,
-    isFreeAccess,
   } = useAuth();
   const [activeView, setActiveView] = useState<'POS' | 'ADMIN'>('POS');
   const [showIntroSplash, setShowIntroSplash] = useState(() => {
@@ -39,7 +38,7 @@ const AppRouter: React.FC = () => {
     currentUser && currentUser.emailVerified && adminProfile?.isActive
   );
   const canUseApp = isAuthenticatedStaff;
-  const canOpenAdmin = canAccessAdminPanel(adminProfile, false);
+  const canOpenAdmin = canAccessAdminPanel(adminProfile);
 
   useEffect(() => {
     if (!canOpenAdmin && activeView === 'ADMIN') {
