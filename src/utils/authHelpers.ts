@@ -37,18 +37,13 @@ export interface DevEnvLike {
 }
 
 /**
- * Explicit development flag controlling temporary Free Access Mode.
- * Always returns false in production builds (`DEV !== true`) and can be
- * disabled during development via `VITE_DEV_FREE_ACCESS=false` to test
- * strict mandatory-login flows.
+ * Free Access is permanently disabled. Authentication is mandatory in every
+ * environment; environment variables must never bypass Firebase sign-in.
+ * Kept temporarily as a fail-closed compatibility guard while legacy call
+ * sites are removed in a later cleanup.
  */
-export function isDevFreeAccessEnabled(env?: DevEnvLike): boolean {
-  const source: DevEnvLike =
-    env ??
-    (typeof import.meta !== 'undefined' && (import.meta as unknown as { env?: DevEnvLike }).env
-      ? (import.meta as unknown as { env: DevEnvLike }).env
-      : {});
-  return source.DEV === true && source.VITE_DEV_FREE_ACCESS !== 'false';
+export function isDevFreeAccessEnabled(_env?: DevEnvLike): boolean {
+  return false;
 }
 
 export function resolveTenantId(tenantId?: string | null): string {
