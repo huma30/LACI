@@ -474,11 +474,6 @@ export function evaluateCartPromotions(
       (slot) => matchesPromo(slot, promo) && !claimedProductIds.has(slot.productId)
     );
 
-    // Reserve matched product IDs exclusively for this highest-priority promo
-    for (const slot of matchedSlots) {
-      claimedProductIds.add(slot.productId);
-    }
-
     const currentEligibleQty = matchedSlots.length;
     const assignedUnits: Array<CartUnitSlot & { isPromoUnit: boolean; effectivePrice: number }> = [];
 
@@ -575,6 +570,11 @@ export function evaluateCartPromotions(
         );
 
     const isMet = promoQuantity > 0 && actualDiscount > 0;
+    if (isMet) {
+      for (const slot of matchedSlots) {
+        claimedProductIds.add(slot.productId);
+      }
+    }
     let remainingQty = 0;
     if (!isMet) {
       if (groupingMode === 'INDIVIDUAL_PRODUCT' && (pairRule || isBundleDiscount)) {
