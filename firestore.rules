@@ -20,16 +20,21 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isLaciRepo(repoId) {
-      return repoId == 'laci' && isCashierOrAbove();
-    }
-
     function isSignedIn() {
       return request.auth != null;
     }
 
     function isVerified() {
       return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function adminDocPath(uid) {
+      return /databases/$(database)/documents/admins/$(uid);
+    }
+
+    function isOwnerAdminTarget(data) {
+      return data.role == 'SUPER_ADMIN'
+        || data.email == 'huma301123@gmail.com';
     }
 
     function isOwnerAdmin() {
@@ -52,33 +57,41 @@ service cloud.firestore {
         && data.isActive == true;
     }
 
-    function adminDocPath(uid) {
-      return /databases/$(database)/documents/admins/$(uid);
-    }
-
-    function isOwnerAdminTarget(data) {
-      return data.role == 'SUPER_ADMIN'
-        || data.email == 'huma301123@gmail.com';
-    }
-
     function isActiveAdminRecord() {
       return isVerified()
         && exists(adminDocPath(request.auth.uid))
         && get(adminDocPath(request.auth.uid)).data.uid == request.auth.uid
         && get(adminDocPath(request.auth.uid)).data.email == request.auth.token.email
         && get(adminDocPath(request.auth.uid)).data.isActive == true
-        && get(adminDocPath(request.auth.uid)).data.role in ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'CASHIER'];
+        && (
+          get(adminDocPath(request.auth.uid)).data.role in ['ADMIN', 'MANAGER', 'CASHIER']
+          || (
+            get(adminDocPath(request.auth.uid)).data.role == 'SUPER_ADMIN'
+            && request.auth.token.email == 'huma301123@gmail.com'
+          )
+        );
     }
 
     function isAdmin() {
       return isOwnerAdmin() || (
         isActiveAdminRecord()
-        && get(adminDocPath(request.auth.uid)).data.role in ['SUPER_ADMIN', 'ADMIN']
+        && get(adminDocPath(request.auth.uid)).data.role == 'ADMIN'
+      );
+    }
+
+    function isManagerOrAbove() {
+      return isAdmin() || (
+        isActiveAdminRecord()
+        && get(adminDocPath(request.auth.uid)).data.role == 'MANAGER'
       );
     }
 
     function isCashierOrAbove() {
       return isOwnerAdmin() || isActiveAdminRecord();
+    }
+
+    function isLaciRepo(repoId) {
+      return repoId == 'laci' && isCashierOrAbove();
     }
 
     // --- Entity Validation Blueprints ---
@@ -409,8 +422,8 @@ service cloud.firestore {
       allow list: if isLaciRepo(repoId) && isAdmin();
       allow create, update: if isLaciRepo(repoId) && isValidId(settingId) && (
         (settingId == 'orderCounter' && isValidOrderCounter(incoming()))
-        || (settingId == 'general' && isValidStoreSettings(incoming()))
-        || (settingId != 'orderCounter' && isAdmin() && isValidStoreSettings(incoming()))
+        || (settingId == 'general' && isAdmin() && isValidStoreSettings(incoming()))
+        || (settingId != 'orderCounter' && settingId != 'general' && isAdmin() && isValidStoreSettings(incoming()))
       );
       allow delete: if false;
     }
@@ -418,22 +431,28 @@ service cloud.firestore {
     match /repositories/{repoId}/categories/{categoryId} {
       allow get: if isLaciRepo(repoId) && isValidId(categoryId);
       allow list: if isLaciRepo(repoId);
-      allow create, update: if isLaciRepo(repoId) && isValidId(categoryId) && isValidCategory(incoming());
-      allow delete: if isLaciRepo(repoId) && isValidId(categoryId);
+      allow create, update: if isLaciRepo(repoId) && isAdmin() && isValidId(categoryId) && isValidCategory(incoming());
+      allow delete: if isLaciRepo(repoId) && isAdmin() && isValidId(categoryId);
     }
 
     match /repositories/{repoId}/modifierGroups/{groupId} {
       allow get: if isLaciRepo(repoId) && isValidId(groupId);
       allow list: if isLaciRepo(repoId);
-      allow create, update: if isLaciRepo(repoId) && isValidId(groupId) && isValidModifierGroup(incoming());
-      allow delete: if isLaciRepo(repoId) && isValidId(groupId);
+      allow create, update, delete: if isLaciRepo(repoId) && isAdmin() && isValidId(groupId) && (request.method == 'delete' || isValidModifierGroup(incoming()));
     }
 
     match /repositories/{repoId}/products/{productId} {
       allow get: if isLaciRepo(repoId) && isValidId(productId);
       allow list: if isLaciRepo(repoId);
-      allow create, update: if isLaciRepo(repoId) && isValidId(productId) && isValidProduct(incoming());
-      allow delete: if isLaciRepo(repoId) && isValidId(productId);
+      allow create: if isLaciRepo(repoId) && isAdmin() && isValidId(productId) && isValidProduct(incoming());
+      allow update: if isLaciRepo(repoId) && isValidId(productId) && isValidProduct(incoming()) && (
+        isAdmin()
+        || (
+          isManagerOrAbove()
+          && incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'isAvailable', 'updatedAt'])
+        )
+      );
+      allow delete: if isLaciRepo(repoId) && isAdmin() && isValidId(productId);
     }
 
     match /repositories/{repoId}/product_names/{nameKey} {
@@ -451,8 +470,8 @@ service cloud.firestore {
     match /repositories/{repoId}/promos/{promoId} {
       allow get: if isLaciRepo(repoId) && isValidId(promoId);
       allow list: if isLaciRepo(repoId);
-      allow create, update: if isLaciRepo(repoId) && isValidId(promoId) && isValidPromo(incoming());
-      allow delete: if isLaciRepo(repoId) && isValidId(promoId);
+      allow create, update: if isLaciRepo(repoId) && isManagerOrAbove() && isValidId(promoId) && isValidPromo(incoming());
+      allow delete: if isLaciRepo(repoId) && isAdmin() && isValidId(promoId);
     }
 
     match /repositories/{repoId}/promotionSnapshots/{snapshotId} {
@@ -489,10 +508,14 @@ service cloud.firestore {
     match /repositories/{repoId}/customers/{customerId} {
       allow get: if isLaciRepo(repoId) && isValidId(customerId) && isCashierOrAbove();
       allow list: if isLaciRepo(repoId) && isCashierOrAbove();
-      allow create: if isLaciRepo(repoId) && isValidId(customerId) && isCashierOrAbove() && isValidCustomer(incoming());
-      allow update: if isLaciRepo(repoId) && isValidId(customerId) && isCashierOrAbove() && isValidCustomer(incoming()) && (
+      allow create: if isLaciRepo(repoId) && isValidId(customerId) && isCashierOrAbove() && isValidCustomer(incoming()) && incoming().pointsBalance == 0;
+      allow update: if isLaciRepo(repoId) && isValidId(customerId) && isValidCustomer(incoming()) && (
         isAdmin()
-        || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'pointsBalance', 'totalSpent', 'visitCount', 'updatedAt'])
+        || (
+          isCashierOrAbove()
+          && incoming().diff(existing()).affectedKeys().hasOnly(['pointsBalance', 'updatedAt'])
+          && existsAfter(/databases/$(database)/documents/repositories/$(repoId)/pointRedemptions/redeem-$(incoming().orderId))
+        )
       );
       allow delete: if isLaciRepo(repoId) && isValidId(customerId) && isAdmin();
     }
@@ -507,25 +530,33 @@ service cloud.firestore {
     match /repositories/{repoId}/pointRedemptions/{redeemId} {
       allow get: if isLaciRepo(repoId) && isValidId(redeemId) && isCashierOrAbove();
       allow list: if isLaciRepo(repoId) && (isAdmin() || (isCashierOrAbove() && resource.data.adminId == request.auth.uid));
-      allow create: if isLaciRepo(repoId) && isValidId(redeemId) && isCashierOrAbove() && isValidPointRecord(incoming());
+      allow create: if isLaciRepo(repoId)
+        && isValidId(redeemId)
+        && isCashierOrAbove()
+        && isValidPointRecord(incoming())
+        && incoming().adminId == request.auth.uid
+        && incoming().type == 'REDEEM'
+        && incoming().pointsUsed is number
+        && incoming().pointsUsed > 0
+        && incoming().pointsDelta == -incoming().pointsUsed
+        && incoming().discountValue is number
+        && incoming().discountValue > 0
+        && incoming().orderId is string
+        && redeemId == 'redeem-' + incoming().orderId;
       allow update, delete: if false;
     }
 
     match /repositories/{repoId}/orders/{orderId} {
-      allow get: if isLaciRepo(repoId) && isValidId(orderId) && (isCashierOrAbove() || resource.data.source == 'POS');
-      allow list: if isLaciRepo(repoId);
-      allow create: if isLaciRepo(repoId) && isValidId(orderId) && isValidOrder(incoming()) && (
-        isCashierOrAbove()
-        || (
-          incoming().source == 'POS'
-          && (!('whatsapp' in incoming().customer) || incoming().customer.whatsapp == '-')
-        )
-      );
+      allow get: if isLaciRepo(repoId) && isValidId(orderId);
+      allow list: if isLaciRepo(repoId) && isCashierOrAbove();
+      allow create: if isLaciRepo(repoId) && isCashierOrAbove() && isValidId(orderId) && isValidOrder(incoming());
       allow update: if isLaciRepo(repoId) && isValidId(orderId) && isValidOrder(incoming()) && (
         isAdmin()
         || (
-          !(existing().status in ['CANCELLED', 'VOIDED'])
+          isManagerOrAbove()
+          && !(existing().status in ['CANCELLED', 'VOIDED'])
           && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && incoming().status in ['PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'COMPLETED']
         )
       );
       allow delete: if false;
@@ -534,14 +565,14 @@ service cloud.firestore {
     match /repositories/{repoId}/heldOrders/{holdId} {
       allow get: if isLaciRepo(repoId) && isValidId(holdId);
       allow list: if isLaciRepo(repoId);
-      allow create, update: if isLaciRepo(repoId) && isValidId(holdId) && isValidHeldOrder(incoming());
-      allow delete: if isLaciRepo(repoId) && isValidId(holdId);
+      allow create, update: if isLaciRepo(repoId) && isCashierOrAbove() && isValidId(holdId) && isValidHeldOrder(incoming());
+      allow delete: if isLaciRepo(repoId) && isCashierOrAbove() && isValidId(holdId);
     }
 
     match /repositories/{repoId}/analyticsDaily/{dateKey} {
       allow get: if isLaciRepo(repoId) && isValidId(dateKey);
       allow list: if isLaciRepo(repoId);
-      allow create, update: if isLaciRepo(repoId) && isValidId(dateKey) && isValidAnalyticsDaily(incoming());
+      allow create, update: if isLaciRepo(repoId) && isCashierOrAbove() && isValidId(dateKey) && isValidAnalyticsDaily(incoming());
       allow delete: if false;
     }
 
