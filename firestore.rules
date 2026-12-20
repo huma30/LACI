@@ -385,6 +385,7 @@ service cloud.firestore {
         && (
           (
             isOwnerAdmin()
+            && !isOwnerAdminTarget(existing())
             && incoming().role in ['ADMIN', 'MANAGER', 'CASHIER']
             && incoming().role != 'SUPER_ADMIN'
             && incoming().uid == adminId
@@ -566,7 +567,9 @@ service cloud.firestore {
         && incoming().discountValue is number
         && incoming().discountValue > 0
         && incoming().orderId is string
-        && redeemId == 'redeem-' + incoming().orderId;
+        && redeemId == 'redeem-' + incoming().orderId
+        && existsAfter(/databases/$(database)/documents/repositories/$(repoId)/customers/$(incoming().customerId))
+        && getAfter(/databases/$(database)/documents/repositories/$(repoId)/customers/$(incoming().customerId)).data.lastRedeemOrderId == incoming().orderId;
       allow update, delete: if false;
     }
 
@@ -574,15 +577,21 @@ service cloud.firestore {
       allow get: if isLaciRepo(repoId) && isValidId(orderId);
       allow list: if isLaciRepo(repoId) && isCashierOrAbove();
       allow create: if isLaciRepo(repoId) && isCashierOrAbove() && isValidId(orderId) && isValidOrder(incoming());
-      allow update: if isLaciRepo(repoId) && isValidId(orderId) && isValidOrder(incoming()) && (
-        isAdmin()
-        || (
-          isManagerOrAbove()
-          && !(existing().status in ['CANCELLED', 'VOIDED'])
-          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-          && incoming().status in ['PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'COMPLETED']
-        )
-      );
+      allow update: if isLaciRepo(repoId)
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && !(existing().status in ['CANCELLED', 'VOIDED'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && (
+          (
+            isAdmin()
+            && incoming().status in ['PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'COMPLETED', 'CANCELLED', 'VOIDED']
+          )
+          || (
+            isManagerOrAbove()
+            && incoming().status in ['PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'COMPLETED']
+          )
+        );
       allow delete: if false;
     }
 
