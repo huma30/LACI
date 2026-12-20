@@ -32,9 +32,7 @@ export const AdminLoginPage: React.FC = () => {
     refreshVerificationStatus,
     signOut,
     closeLogin,
-    continueDevFreeAccess,
     isFreeAccess,
-    isDevFreeAccessAllowed,
     currentUser,
     adminProfile,
     pendingVerificationEmail,
@@ -42,7 +40,7 @@ export const AdminLoginPage: React.FC = () => {
   } = useAuth();
 
   const canReturnToActiveSession = Boolean(
-    isFreeAccess || (currentUser && currentUser.emailVerified && adminProfile?.isActive)
+    currentUser && currentUser.emailVerified && adminProfile?.isActive
   );
 
   const [mode, setMode] = useState<AuthMode>('LOGIN');
@@ -444,15 +442,6 @@ export const AdminLoginPage: React.FC = () => {
               >
                 <ArrowLeft className="w-3.5 h-3.5 text-[#FF5A1F]" />
                 <span>Kembali ke Kasir</span>
-              </button>
-            ) : isDevFreeAccessAllowed ? (
-              <button
-                type="button"
-                onClick={continueDevFreeAccess}
-                className="w-full py-2.5 rounded-2xl bg-[#1C1C22] border border-amber-500/30 hover:bg-[#23232C] text-xs font-bold text-amber-200 flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5 text-amber-400" />
-                <span>Mode Uji Dev (Free Access)</span>
               </button>
             ) : null}
           </form>
