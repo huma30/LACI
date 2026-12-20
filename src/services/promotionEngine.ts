@@ -34,6 +34,7 @@ export interface CartPromotionEvaluation {
 }
 
 interface CartUnitSlot {
+  slotIndex: number;
   productId: string;
   productName: string;
   categoryId: string;
@@ -289,6 +290,7 @@ function expandCartUnitSlots(items: CartItem[]): CartUnitSlot[] {
         const price = toIntRupiah(comp.unitPrice);
         for (let i = 0; i < count; i += 1) {
           slots.push({
+            slotIndex: slots.length,
             productId: comp.productId,
             productName: comp.productName,
             categoryId: comp.categoryId,
@@ -301,6 +303,7 @@ function expandCartUnitSlots(items: CartItem[]): CartUnitSlot[] {
       const price = toIntRupiah(item.unitPrice);
       for (let i = 0; i < count; i += 1) {
         slots.push({
+          slotIndex: slots.length,
           productId: item.productId,
           productName: item.productName,
           categoryId: item.categoryId,
@@ -392,7 +395,7 @@ export function evaluateCartPromotions(
     )
   );
 
-  const claimedProductIds = new Set<string>();
+  const claimedSlotIds = new Set<number>();
   const progressList: MixMatchPromoProgress[] = [];
   const snapshots: PromotionTransactionSnapshot[] = [];
   const appliedPromoNames: string[] = [];
@@ -471,7 +474,7 @@ export function evaluateCartPromotions(
       : Math.max(2, toIntRupiah(promo.minTotalQuantity) || 2);
 
     const matchedSlots = unitSlots.filter(
-      (slot) => matchesPromo(slot, promo) && !claimedProductIds.has(slot.productId)
+      (slot) => matchesPromo(slot, promo) && !claimedSlotIds.has(slot.slotIndex)
     );
 
     const currentEligibleQty = matchedSlots.length;
@@ -571,8 +574,8 @@ export function evaluateCartPromotions(
 
     const isMet = promoQuantity > 0 && actualDiscount > 0;
     if (isMet) {
-      for (const slot of matchedSlots) {
-        claimedProductIds.add(slot.productId);
+      for (const slot of promoUnits) {
+        claimedSlotIds.add(slot.slotIndex);
       }
     }
     let remainingQty = 0;
