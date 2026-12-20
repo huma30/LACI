@@ -439,11 +439,17 @@ export const FirestoreService = {
 
         // Apply product stock updates
         for (const { pid, snap } of prodSnapshots) {
-          if (!snap.exists()) continue;
+          if (!snap.exists()) {
+            throw new Error(`Produk ${pid} tidak ditemukan. Muat ulang katalog sebelum checkout.`);
+          }
           const pData = snap.data() as Product;
           if (pData.stockEnabled === true) {
             const currentStock = Math.max(0, Math.floor(Number(pData.stock) || 0));
-            const nextStock = Math.max(0, currentStock - (productDeductions[pid] || 0));
+            const requiredStock = productDeductions[pid] || 0;
+            if (!Number.isInteger(requiredStock) || requiredStock <= 0 || currentStock < requiredStock) {
+              throw new Error(`Stok produk "${pData.name}" tidak mencukupi. Stok tersedia: ${currentStock}.`);
+            }
+            const nextStock = currentStock - requiredStock;
             tx.update(snap.ref, {
               stock: nextStock,
               isAvailable: nextStock > 0,
@@ -454,7 +460,9 @@ export const FirestoreService = {
 
         // Apply modifier option stock updates
         for (const { gid, snap } of groupSnapshots) {
-          if (!snap.exists()) continue;
+          if (!snap.exists()) {
+            throw new Error(`Grup modifier ${gid} tidak ditemukan. Muat ulang katalog sebelum checkout.`);
+          }
           const gData = snap.data() as ModifierGroup;
           let changed = false;
           const updatedItems = (gData.items || []).map((modItem) => {
@@ -462,7 +470,10 @@ export const FirestoreService = {
             if (used > 0 && modItem.stockEnabled === true) {
               changed = true;
               const curr = Math.max(0, Math.floor(Number(modItem.stock) || 0));
-              const next = Math.max(0, curr - used);
+              if (!Number.isInteger(used) || used <= 0 || curr < used) {
+                throw new Error(`Stok modifier "${modItem.name}" tidak mencukupi. Stok tersedia: ${curr}.`);
+              }
+              const next = curr - used;
               return {
                 ...modItem,
                 stock: next,
@@ -543,29 +554,49 @@ export const FirestoreService = {
     adminName: string;
     orderId: string;
   }): Promise<void> {
-    if (!isFirebaseSessionActive()) return;
+    if (!isFirebaseSessionActive()) {
+      throw new Error('Sesi login terverifikasi diperlukan untuk menukar poin.');
+    }
+    const pointsToRedeem = Number(params.pointsToRedeem);
+    const discountValue = Number(params.discountValue);
+    if (
+      !Number.isSafeInteger(pointsToRedeem) ||
+      pointsToRedeem <= 0 ||
+      !Number.isSafeInteger(discountValue) ||
+      discountValue <= 0 ||
+      !params.customerId ||
+      !params.orderId ||
+      !params.adminId ||
+      params.adminId !== auth.currentUser?.uid
+    ) {
+      throw new Error('Data penukaran poin tidak valid.');
+    }
     const now = new Date().toISOString();
     try {
       await runTransaction(db, async (tx) => {
         const custRef = repoDoc('customers', params.customerId);
-        const custSnap = await tx.get(custRef);
-        if (!custSnap.exists()) return;
+        const redeemRef = repoDoc('pointRedemptions', `redeem-${params.orderId}`);
+        const [custSnap, redeemSnap] = await Promise.all([tx.get(custRef), tx.get(redeemRef)]);
+        if (redeemSnap.exists()) return;
+        if (!custSnap.exists()) throw new Error('Pelanggan tidak ditemukan.');
         const currPoints = Number(custSnap.data().pointsBalance) || 0;
-        const nextPoints = Math.max(0, currPoints - params.pointsToRedeem);
+        if (!Number.isSafeInteger(currPoints) || currPoints < pointsToRedeem) {
+          throw new Error(`Poin tidak mencukupi. Saldo tersedia: ${currPoints}.`);
+        }
+        const nextPoints = currPoints - pointsToRedeem;
         tx.update(custRef, { pointsBalance: nextPoints, updatedAt: now });
 
-        const redeemRef = doc(repoCollection('pointRedemptions'));
         tx.set(redeemRef, {
           id: redeemRef.id,
           customerId: params.customerId,
           orderId: params.orderId,
           type: 'REDEEM',
-          pointsUsed: params.pointsToRedeem,
-          pointsDelta: -params.pointsToRedeem,
-          discountValue: params.discountValue,
+          pointsUsed: pointsToRedeem,
+          pointsDelta: -pointsToRedeem,
+          discountValue,
           adminId: params.adminId,
           adminName: params.adminName,
-          description: `Penukaran ${params.pointsToRedeem} poin di kasir`,
+          description: `Penukaran ${pointsToRedeem} poin di kasir`,
           createdAt: now,
         });
       });
@@ -575,6 +606,7 @@ export const FirestoreService = {
         OperationType.WRITE,
         getRepositoryCollectionPath('pointRedemptions')
       );
+      throw error;
     }
   },
 
