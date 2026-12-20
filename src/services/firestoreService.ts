@@ -38,7 +38,7 @@ import {
   PromotionTransactionSnapshot,
   StoreSettings,
 } from '../types';
-import { isDevFreeAccessEnabled, resolveTenantId } from '../utils/authHelpers';
+import { resolveTenantId } from '../utils/authHelpers';
 import { OperationType, handleFirestoreError, reportFirestoreError } from './errorService';
 import { auth, db } from './firebase';
 import {
@@ -46,7 +46,6 @@ import {
   FIREBASE_REPOSITORY_PATH,
   getRepositoryCollectionPath,
   RepoCollectionName,
-  sanitizeFreeAccessOrderCustomer,
   stripUndefinedDeep,
 } from './firebaseRepo';
 
@@ -161,9 +160,6 @@ export const FirestoreService = {
       },
       (error) => {
         reportFirestoreError(error, OperationType.LIST, getRepositoryCollectionPath('categories'));
-        if (isDevFreeAccessEnabled() && !auth.currentUser) {
-          callback(SEED_CATEGORIES);
-        }
       }
     );
   },
@@ -178,9 +174,6 @@ export const FirestoreService = {
       },
       (error) => {
         reportFirestoreError(error, OperationType.LIST, getRepositoryCollectionPath('modifierGroups'));
-        if (isDevFreeAccessEnabled() && !auth.currentUser) {
-          callback(SEED_MODIFIER_GROUPS);
-        }
       }
     );
   },
@@ -195,9 +188,6 @@ export const FirestoreService = {
       },
       (error) => {
         reportFirestoreError(error, OperationType.LIST, getRepositoryCollectionPath('products'));
-        if (isDevFreeAccessEnabled() && !auth.currentUser) {
-          callback(SEED_PRODUCTS);
-        }
       }
     );
   },
@@ -216,9 +206,6 @@ export const FirestoreService = {
       },
       (error) => {
         reportFirestoreError(error, OperationType.LIST, getRepositoryCollectionPath('promos'));
-        if (isDevFreeAccessEnabled() && !auth.currentUser) {
-          callback(SEED_PROMOS);
-        }
       }
     );
   },
@@ -393,14 +380,10 @@ export const FirestoreService = {
     const dateKey = now.slice(0, 10);
     const analyticsRef = repoDoc('analyticsDaily', dateKey);
 
-    const sanitizedOrderInput: Omit<Order, 'id' | 'orderNumber' | 'createdAt'> =
-      isFirebaseSessionActive()
-        ? orderInput
-        : {
-            ...orderInput,
-            source: 'POS',
-            customer: sanitizeFreeAccessOrderCustomer(orderInput.customer),
-          };
+    if (!isFirebaseSessionActive()) {
+      throw new Error('Sesi login terverifikasi diperlukan untuk membuat transaksi.');
+    }
+    const sanitizedOrderInput: Omit<Order, 'id' | 'orderNumber' | 'createdAt'> = orderInput;
 
     try {
       const created = await runTransaction(db, async (tx) => {
