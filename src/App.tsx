@@ -38,8 +38,8 @@ const AppRouter: React.FC = () => {
   const isAuthenticatedStaff = Boolean(
     currentUser && currentUser.emailVerified && adminProfile?.isActive
   );
-  const canUseApp = isAuthenticatedStaff || isFreeAccess;
-  const canOpenAdmin = canAccessAdminPanel(adminProfile, isFreeAccess);
+  const canUseApp = isAuthenticatedStaff;
+  const canOpenAdmin = canAccessAdminPanel(adminProfile, false);
 
   useEffect(() => {
     if (!canOpenAdmin && activeView === 'ADMIN') {
