@@ -449,7 +449,7 @@ service cloud.firestore {
       allow update: if isLaciRepo(repoId) && isValidId(productId) && isValidProduct(incoming()) && (
         isAdmin()
         || (
-          isManagerOrAbove()
+          isCashierOrAbove()
           && incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'isAvailable', 'updatedAt'])
         )
       );
