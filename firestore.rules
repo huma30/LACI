@@ -438,7 +438,8 @@ service cloud.firestore {
     match /repositories/{repoId}/modifierGroups/{groupId} {
       allow get: if isLaciRepo(repoId) && isValidId(groupId);
       allow list: if isLaciRepo(repoId);
-      allow create, update, delete: if isLaciRepo(repoId) && isAdmin() && isValidId(groupId) && (request.method == 'delete' || isValidModifierGroup(incoming()));
+      allow create, update: if isLaciRepo(repoId) && isAdmin() && isValidId(groupId) && isValidModifierGroup(incoming());
+      allow delete: if isLaciRepo(repoId) && isAdmin() && isValidId(groupId);
     }
 
     match /repositories/{repoId}/products/{productId} {
@@ -513,8 +514,10 @@ service cloud.firestore {
         isAdmin()
         || (
           isCashierOrAbove()
-          && incoming().diff(existing()).affectedKeys().hasOnly(['pointsBalance', 'updatedAt'])
-          && existsAfter(/databases/$(database)/documents/repositories/$(repoId)/pointRedemptions/redeem-$(incoming().orderId))
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'pointsBalance', 'totalSpent', 'visitCount', 'updatedAt'])
+          && incoming().pointsBalance >= 0
+          && incoming().totalSpent >= existing().totalSpent
+          && incoming().visitCount >= existing().visitCount
         )
       );
       allow delete: if isLaciRepo(repoId) && isValidId(customerId) && isAdmin();
