@@ -21,7 +21,7 @@ service cloud.firestore {
     }
 
     function isLaciRepo(repoId) {
-      return repoId == 'laci';
+      return repoId == 'laci' && isCashierOrAbove();
     }
 
     function isSignedIn() {
@@ -33,23 +33,47 @@ service cloud.firestore {
     }
 
     function isOwnerAdmin() {
-      return isVerified() && request.auth.token.email == 'huma301123@gmail.com';
+      return isVerified()
+        && request.auth.token.email == 'huma301123@gmail.com'
+        && exists(adminDocPath(request.auth.uid))
+        && get(adminDocPath(request.auth.uid)).data.uid == request.auth.uid
+        && get(adminDocPath(request.auth.uid)).data.email == request.auth.token.email
+        && get(adminDocPath(request.auth.uid)).data.role == 'SUPER_ADMIN'
+        && get(adminDocPath(request.auth.uid)).data.isActive == true;
+    }
+
+    function isOwnerBootstrap(adminId, data) {
+      return isVerified()
+        && request.auth.uid == adminId
+        && request.auth.token.email == 'huma301123@gmail.com'
+        && data.email == request.auth.token.email
+        && data.uid == request.auth.uid
+        && data.role == 'SUPER_ADMIN'
+        && data.isActive == true;
     }
 
     function adminDocPath(uid) {
       return /databases/$(database)/documents/admins/$(uid);
     }
 
+    function isOwnerAdminTarget(data) {
+      return data.role == 'SUPER_ADMIN'
+        || data.email == 'huma301123@gmail.com';
+    }
+
     function isActiveAdminRecord() {
       return isVerified()
         && exists(adminDocPath(request.auth.uid))
-        && get(adminDocPath(request.auth.uid)).data.isActive == true;
+        && get(adminDocPath(request.auth.uid)).data.uid == request.auth.uid
+        && get(adminDocPath(request.auth.uid)).data.email == request.auth.token.email
+        && get(adminDocPath(request.auth.uid)).data.isActive == true
+        && get(adminDocPath(request.auth.uid)).data.role in ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'CASHIER'];
     }
 
     function isAdmin() {
       return isOwnerAdmin() || (
         isActiveAdminRecord()
-        && get(adminDocPath(request.auth.uid)).data.role in ['SUPER_ADMIN', 'ADMIN', 'MANAGER']
+        && get(adminDocPath(request.auth.uid)).data.role in ['SUPER_ADMIN', 'ADMIN']
       );
     }
 
@@ -332,20 +356,51 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isValidId(adminId)
         && isValidAdminProfile(incoming())
-        && (isAdmin() || (isOwnerAdmin() && request.auth.uid == adminId));
+        && (
+          (isOwnerBootstrap(adminId, incoming()))
+          || (
+            isAdmin()
+            && incoming().role in ['ADMIN', 'MANAGER', 'CASHIER']
+            && incoming().role != 'SUPER_ADMIN'
+            && incoming().uid == adminId
+          )
+        );
       allow update: if isValidId(adminId)
         && isValidAdminProfile(incoming())
+        && existing().uid == adminId
+        && !isOwnerAdminTarget(existing())
         && (
-          isAdmin()
+          (
+            isOwnerAdmin()
+            && incoming().role in ['ADMIN', 'MANAGER', 'CASHIER']
+            && incoming().role != 'SUPER_ADMIN'
+            && incoming().uid == adminId
+          )
+          || (
+            isAdmin()
+            && existing().role != 'SUPER_ADMIN'
+            && incoming().role in ['MANAGER', 'CASHIER']
+            && incoming().role != 'SUPER_ADMIN'
+            && incoming().uid == adminId
+            && (get(adminDocPath(request.auth.uid)).data.role == 'SUPER_ADMIN'
+              || existing().role != 'ADMIN')
+          )
           || (
             isVerified()
             && request.auth.uid == adminId
             && incoming().role == existing().role
             && incoming().isActive == existing().isActive
+            && incoming().email == existing().email
+            && incoming().name == existing().name
+            && incoming().uid == existing().uid
             && incoming().diff(existing()).affectedKeys().hasOnly(['lastLoginAt', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(adminId) && isAdmin() && adminId != request.auth.uid;
+      allow delete: if isValidId(adminId)
+        && isAdmin()
+        && adminId != request.auth.uid
+        && !isOwnerAdminTarget(existing())
+        && (isOwnerAdmin() || existing().role in ['MANAGER', 'CASHIER']);
     }
 
     // --- LACI Repository Namespace (/repositories/laci/...) ---
