@@ -269,7 +269,7 @@ service cloud.firestore {
       return data.keys().hasAll(['name', 'whatsapp', 'pointsBalance'])
         && data.keys().hasOnly([
           'id', 'name', 'whatsapp', 'pointsBalance', 'totalSpent', 'visitCount',
-          'createdAt', 'updatedAt'
+          'lastRedeemOrderId', 'createdAt', 'updatedAt'
         ])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
         && data.whatsapp is string && data.whatsapp.size() >= 3 && data.whatsapp.size() <= 32
@@ -514,10 +514,20 @@ service cloud.firestore {
         isAdmin()
         || (
           isCashierOrAbove()
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'pointsBalance', 'totalSpent', 'visitCount', 'updatedAt'])
-          && incoming().pointsBalance >= 0
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'totalSpent', 'visitCount', 'updatedAt'])
           && incoming().totalSpent >= existing().totalSpent
           && incoming().visitCount >= existing().visitCount
+        )
+        || (
+          isCashierOrAbove()
+          && incoming().diff(existing()).affectedKeys().hasOnly(['pointsBalance', 'lastRedeemOrderId', 'updatedAt'])
+          && incoming().pointsBalance >= 0
+          && incoming().lastRedeemOrderId is string
+          && existsAfter(/databases/$(database)/documents/repositories/$(repoId)/pointRedemptions/redeem-$(incoming().lastRedeemOrderId))
+          && !exists(/databases/$(database)/documents/repositories/$(repoId)/pointRedemptions/redeem-$(incoming().lastRedeemOrderId))
+          && getAfter(/databases/$(database)/documents/repositories/$(repoId)/pointRedemptions/redeem-$(incoming().lastRedeemOrderId)).data.customerId == customerId
+          && getAfter(/databases/$(database)/documents/repositories/$(repoId)/pointRedemptions/redeem-$(incoming().lastRedeemOrderId)).data.adminId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/repositories/$(repoId)/pointRedemptions/redeem-$(incoming().lastRedeemOrderId)).data.pointsDelta == incoming().pointsBalance - existing().pointsBalance
         )
       );
       allow delete: if isLaciRepo(repoId) && isValidId(customerId) && isAdmin();
