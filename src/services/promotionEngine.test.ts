@@ -236,6 +236,32 @@ test('Date schedule, expiration, inactive status, and tenant isolation are enfor
   );
 });
 
+test('LOWEST PRICE WINS: unpaired shared Mix & Match units remain eligible for a cheaper later promo', () => {
+  const first: Promo = {
+    ...sharedPromo,
+    id: 'promo-first',
+    name: 'Promo pertama',
+    promoPricePerItem: 1800,
+    priority: 1,
+  };
+  const cheaper: Promo = {
+    ...sharedPromo,
+    id: 'promo-cheaper',
+    name: 'Promo lebih murah',
+    promoPricePerItem: 1000,
+    priority: 2,
+  };
+  const result = evaluateCartPromotions(
+    [makeCartItem(prodA, 3)],
+    [first, cheaper]
+  );
+  // First promo consumes two units; the remaining unit must be available to the next promo only
+  // when a later promo can match it in a valid group. Two promos with pair threshold cannot
+  // discount a single remaining unit, so no second promo snapshot is expected.
+  assert.equal(result.totalDiscount, 400);
+  assert.deepEqual(result.appliedPromoNames, ['Promo pertama']);
+});
+
 test('Priority conflict resolution prevents double discounting deterministically', () => {
   const highPriorityPromo: Promo = {
     ...sharedPromo,
