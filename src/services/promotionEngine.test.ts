@@ -236,30 +236,30 @@ test('Date schedule, expiration, inactive status, and tenant isolation are enfor
   );
 });
 
-test('LOWEST PRICE WINS: unpaired shared Mix & Match units remain eligible for a cheaper later promo', () => {
+test('LOWEST PRICE WINS: cheaper later promo can use unpaired shared Mix & Match units', () => {
   const first: Promo = {
     ...sharedPromo,
     id: 'promo-first',
     name: 'Promo pertama',
+    eligibleProductIds: ['prod-a', 'prod-b', 'prod-c'],
     promoPricePerItem: 1800,
     priority: 1,
   };
-  const cheaper: Promo = {
+  const cheaperForC: Promo = {
     ...sharedPromo,
-    id: 'promo-cheaper',
-    name: 'Promo lebih murah',
+    id: 'promo-cheaper-c',
+    name: 'Promo C lebih murah',
+    eligibleProductIds: ['prod-c'],
     promoPricePerItem: 1000,
     priority: 2,
   };
   const result = evaluateCartPromotions(
-    [makeCartItem(prodA, 3)],
-    [first, cheaper]
+    [makeCartItem(prodA, 1), makeCartItem(prodB, 1), makeCartItem(prodC, 2)],
+    [first, cheaperForC]
   );
-  // First promo consumes two units; the remaining unit must be available to the next promo only
-  // when a later promo can match it in a valid group. Two promos with pair threshold cannot
-  // discount a single remaining unit, so no second promo snapshot is expected.
-  assert.equal(result.totalDiscount, 400);
-  assert.deepEqual(result.appliedPromoNames, ['Promo pertama']);
+  assert.equal(result.totalDiscount, 2400);
+  assert.deepEqual(result.appliedPromoNames, ['Promo pertama', 'Promo C lebih murah']);
+  assert.deepEqual(result.snapshots.map((snapshot) => snapshot.promoQuantity), [2, 2]);
 });
 
 test('Priority conflict resolution prevents double discounting deterministically', () => {
