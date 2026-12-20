@@ -373,6 +373,7 @@ service cloud.firestore {
           (isOwnerBootstrap(adminId, incoming()))
           || (
             isAdmin()
+            && (isOwnerAdmin() || incoming().role in ['MANAGER', 'CASHIER'])
             && incoming().role in ['ADMIN', 'MANAGER', 'CASHIER']
             && incoming().role != 'SUPER_ADMIN'
             && incoming().uid == adminId
@@ -381,7 +382,6 @@ service cloud.firestore {
       allow update: if isValidId(adminId)
         && isValidAdminProfile(incoming())
         && existing().uid == adminId
-        && !isOwnerAdminTarget(existing())
         && (
           (
             isOwnerAdmin()
