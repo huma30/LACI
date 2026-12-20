@@ -31,21 +31,6 @@ const MANAGER_TABS: AdminTab[] = [
   'PROMOS',
 ];
 
-export interface DevEnvLike {
-  DEV?: boolean;
-  VITE_DEV_FREE_ACCESS?: string;
-}
-
-/**
- * Free Access is permanently disabled. Authentication is mandatory in every
- * environment; environment variables must never bypass Firebase sign-in.
- * Kept temporarily as a fail-closed compatibility guard while legacy call
- * sites are removed in a later cleanup.
- */
-export function isDevFreeAccessEnabled(_env?: DevEnvLike): boolean {
-  return false;
-}
-
 export function resolveTenantId(tenantId?: string | null): string {
   const clean = (tenantId || '').trim();
   return clean || DEFAULT_TENANT_ID;
@@ -78,9 +63,8 @@ export function getRoleDisplayLabel(role?: Role | null): string {
 
 export function canAccessAdminPanel(
   profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  isFreeAccess: boolean
+  _isFreeAccess: boolean
 ): boolean {
-  if (isFreeAccess) return true;
   if (!profile || !profile.isActive) return false;
   return (
     profile.role === 'SUPER_ADMIN' ||
@@ -91,9 +75,8 @@ export function canAccessAdminPanel(
 
 export function getAllowedAdminTabs(
   profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  isFreeAccess: boolean
+  _isFreeAccess: boolean
 ): AdminTab[] {
-  if (isFreeAccess) return [...ALL_ADMIN_TABS];
   if (!profile || !profile.isActive) return [];
 
   switch (profile.role) {
@@ -110,9 +93,8 @@ export function getAllowedAdminTabs(
 
 export function canManageStoreSettings(
   profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  isFreeAccess: boolean
+  _isFreeAccess: boolean
 ): boolean {
-  if (isFreeAccess) return true;
   return Boolean(
     profile?.isActive &&
       (profile.role === 'SUPER_ADMIN' || profile.role === 'ADMIN')
@@ -121,9 +103,8 @@ export function canManageStoreSettings(
 
 export function canManageCatalogMaster(
   profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  isFreeAccess: boolean
+  _isFreeAccess: boolean
 ): boolean {
-  if (isFreeAccess) return true;
   return Boolean(
     profile?.isActive &&
       (profile.role === 'SUPER_ADMIN' || profile.role === 'ADMIN')
@@ -132,9 +113,8 @@ export function canManageCatalogMaster(
 
 export function canAdjustOperationalStock(
   profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  isFreeAccess: boolean
+  _isFreeAccess: boolean
 ): boolean {
-  if (isFreeAccess) return true;
   return Boolean(
     profile?.isActive &&
       (profile.role === 'SUPER_ADMIN' ||
@@ -145,9 +125,8 @@ export function canAdjustOperationalStock(
 
 export function canEditPromos(
   profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  isFreeAccess: boolean
+  _isFreeAccess: boolean
 ): boolean {
-  if (isFreeAccess) return true;
   return Boolean(
     profile?.isActive &&
       (profile.role === 'SUPER_ADMIN' ||
@@ -158,9 +137,8 @@ export function canEditPromos(
 
 export function canDeletePromos(
   profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  isFreeAccess: boolean
+  _isFreeAccess: boolean
 ): boolean {
-  if (isFreeAccess) return true;
   return Boolean(
     profile?.isActive &&
       (profile.role === 'SUPER_ADMIN' || profile.role === 'ADMIN')
@@ -169,9 +147,8 @@ export function canDeletePromos(
 
 export function canCancelOrVoidOrder(
   profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  isFreeAccess: boolean
+  _isFreeAccess: boolean
 ): boolean {
-  if (isFreeAccess) return true;
   return Boolean(
     profile?.isActive &&
       (profile.role === 'SUPER_ADMIN' || profile.role === 'ADMIN')
@@ -180,7 +157,7 @@ export function canCancelOrVoidOrder(
 
 export function getAllowedOrderStatusOptionsForRole(
   profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  isFreeAccess: boolean
+  _isFreeAccess: boolean
 ): OrderStatus[] {
   const operational: OrderStatus[] = [
     'PENDING',
@@ -189,7 +166,7 @@ export function getAllowedOrderStatusOptionsForRole(
     'READY',
     'COMPLETED',
   ];
-  if (canCancelOrVoidOrder(profile, isFreeAccess)) {
+  if (canCancelOrVoidOrder(profile, false)) {
     return [...operational, 'CANCELLED'];
   }
   return operational;
@@ -278,9 +255,8 @@ export function shouldInitializeFirestoreData(params: {
 
 export function canSeedCatalog(
   profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  isFreeAccess: boolean
+  _isFreeAccess: boolean
 ): boolean {
-  if (isFreeAccess) return true;
   return Boolean(
     profile?.isActive &&
       (profile.role === 'SUPER_ADMIN' || profile.role === 'ADMIN')
