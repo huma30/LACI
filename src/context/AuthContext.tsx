@@ -19,7 +19,6 @@ import {
   canAssignStaffRole,
   canManageStaffMember,
   DEFAULT_TENANT_ID,
-  isDevFreeAccessEnabled,
   OWNER_EMAIL,
   resolveTenantId,
 } from '../utils/authHelpers';
@@ -39,14 +38,12 @@ interface AuthContextType {
   isLoading: boolean;
   isAuthReady: boolean;
   isFreeAccess: boolean;
-  isDevFreeAccessAllowed: boolean;
   isFirestoreAuthorized: boolean;
   isPreviewSession: boolean;
   isLoginOpen: boolean;
   authError: string | null;
   openLogin: () => void;
   closeLogin: () => void;
-  continueDevFreeAccess: () => void;
   signIn: (email: string, pass: string) => Promise<void>;
   registerWithPassword: (email: string, pass: string, name: string) => Promise<void>;
   resendVerificationEmail: () => Promise<void>;
@@ -69,26 +66,12 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const FREE_ACCESS_CASHIER_PROFILE: AdminUser = {
-  id: 'free_access_laci',
-  tenantId: DEFAULT_TENANT_ID,
-  email: 'kasir@lacipos.id',
-  name: 'Kasir LACI (Dev)',
-  role: 'CASHIER',
-  isActive: true,
-};
-
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const devFreeAccessAllowed = isDevFreeAccessEnabled();
-
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [adminProfile, setAdminProfile] = useState<AdminUser | null>(
-    devFreeAccessAllowed ? FREE_ACCESS_CASHIER_PROFILE : null
-  );
+  const [adminProfile, setAdminProfile] = useState<AdminUser | null>(null);
   const [pendingVerificationEmail, setPendingVerificationEmail] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isAuthReady, setIsAuthReady] = useState(false);
-  const [isFreeAccess, setIsFreeAccess] = useState(devFreeAccessAllowed);
   const [isLoginOpen, setIsLoginOpen] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -108,7 +91,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       cleanupProfileListener();
       setAuthError(message);
       setAdminProfile(null);
-      setIsFreeAccess(false);
       setIsLoginOpen(true);
       setIsLoading(false);
       setIsAuthReady(true);
@@ -131,7 +113,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (!user.emailVerified) {
         setPendingVerificationEmail(user.email || null);
-        setIsFreeAccess(false);
         setAdminProfile(null);
         setIsLoading(false);
         setIsAuthReady(true);
@@ -169,7 +150,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             };
 
             setAuthError(null);
-            setIsFreeAccess(false);
             setIsLoginOpen(false);
             setAdminProfile(hydratedProfile);
             setIsLoading(false);
@@ -249,15 +229,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         if (retainLoginOnSignOutRef.current) {
           retainLoginOnSignOutRef.current = false;
-          setIsFreeAccess(false);
           setAdminProfile(null);
           setIsLoginOpen(true);
-        } else if (devFreeAccessAllowed) {
-          setAuthError(null);
-          setIsFreeAccess(true);
-          setAdminProfile(FREE_ACCESS_CASHIER_PROFILE);
         } else {
-          setIsFreeAccess(false);
           setAdminProfile(null);
         }
 
@@ -270,7 +244,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       cleanupProfileListener();
       unsubscribe();
     };
-  }, [attachRealtimeAdminProfile, cleanupProfileListener, devFreeAccessAllowed]);
+  }, [attachRealtimeAdminProfile, cleanupProfileListener]);
 
   const openLogin = () => {
     setAuthError(null);
@@ -279,22 +253,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const closeLogin = () => {
     setAuthError(null);
-    // Only allow dismissing login modal if an authenticated active session or dev free access is valid
-    if (isFreeAccess || Boolean(currentUser && currentUser.emailVerified && adminProfile?.isActive)) {
+    // Only allow dismissing login modal when an authenticated active session is valid.
+    if (Boolean(currentUser && currentUser.emailVerified && adminProfile?.isActive)) {
       setIsLoginOpen(false);
     }
-  };
-
-  const continueDevFreeAccess = () => {
-    if (!devFreeAccessAllowed || pendingVerificationEmail) return;
-    cleanupProfileListener();
-    retainLoginOnSignOutRef.current = false;
-    setAuthError(null);
-    setIsFreeAccess(true);
-    setAdminProfile(FREE_ACCESS_CASHIER_PROFILE);
-    setIsLoginOpen(false);
-    setIsLoading(false);
-    setIsAuthReady(true);
   };
 
   const signIn = async (email: string, pass: string) => {
@@ -304,7 +266,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await signInWithEmailAndPassword(auth, email.trim(), pass);
     } catch (err) {
       // Do not fall back to Free Access on failed login
-      setIsFreeAccess(false);
       setAdminProfile(null);
       setIsLoginOpen(true);
       throw err;
@@ -321,7 +282,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await sendEmailVerification(cred.user);
     setPendingVerificationEmail(cred.user.email || email.trim());
     setAdminProfile(null);
-    setIsFreeAccess(false);
   };
 
   const resendVerificationEmail = async () => {
@@ -347,7 +307,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAuthError(null);
     retainLoginOnSignOutRef.current = true;
     setAdminProfile(null);
-    setIsFreeAccess(false);
     setIsLoginOpen(true);
 
     if (auth.currentUser) {
@@ -466,8 +425,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const tenantId = resolveTenantId(adminProfile?.tenantId);
   const isFirestoreAuthorized = Boolean(
-    isFreeAccess ||
-      (currentUser && currentUser.emailVerified && adminProfile && adminProfile.isActive)
+    currentUser && currentUser.emailVerified && adminProfile && adminProfile.isActive
   );
 
   return (
@@ -479,15 +437,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         pendingVerificationEmail,
         isLoading,
         isAuthReady,
-        isFreeAccess,
-        isDevFreeAccessAllowed: devFreeAccessAllowed,
+        isFreeAccess: false,
         isFirestoreAuthorized,
-        isPreviewSession: isFreeAccess,
+        isPreviewSession: false,
         isLoginOpen,
         authError,
         openLogin,
         closeLogin,
-        continueDevFreeAccess,
         signIn,
         registerWithPassword,
         resendVerificationEmail,
