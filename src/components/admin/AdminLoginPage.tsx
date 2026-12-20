@@ -32,7 +32,6 @@ export const AdminLoginPage: React.FC = () => {
     refreshVerificationStatus,
     signOut,
     closeLogin,
-    isFreeAccess,
     currentUser,
     adminProfile,
     pendingVerificationEmail,
