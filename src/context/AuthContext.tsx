@@ -37,7 +37,6 @@ interface AuthContextType {
   pendingVerificationEmail: string | null;
   isLoading: boolean;
   isAuthReady: boolean;
-  isFreeAccess: boolean;
   isFirestoreAuthorized: boolean;
   isPreviewSession: boolean;
   isLoginOpen: boolean;
@@ -86,7 +85,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  const rejectSessionWithoutFreeAccessFallback = useCallback(
+  const rejectUnauthorizedSession = useCallback(
     async (message: string, shouldSignOutFirebase: boolean) => {
       cleanupProfileListener();
       setAuthError(message);
@@ -265,7 +264,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       await signInWithEmailAndPassword(auth, email.trim(), pass);
     } catch (err) {
-      // Do not fall back to Free Access on failed login
+      // Failed login always leaves the user unauthenticated
       setAdminProfile(null);
       setIsLoginOpen(true);
       throw err;
@@ -437,7 +436,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         pendingVerificationEmail,
         isLoading,
         isAuthReady,
-        isFreeAccess: false,
         isFirestoreAuthorized,
         isPreviewSession: false,
         isLoginOpen,
