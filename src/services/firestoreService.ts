@@ -584,7 +584,11 @@ export const FirestoreService = {
           throw new Error(`Poin tidak mencukupi. Saldo tersedia: ${currPoints}.`);
         }
         const nextPoints = currPoints - pointsToRedeem;
-        tx.update(custRef, { pointsBalance: nextPoints, updatedAt: now });
+        tx.update(custRef, {
+          pointsBalance: nextPoints,
+          lastRedeemOrderId: params.orderId,
+          updatedAt: now,
+        });
 
         tx.set(redeemRef, {
           id: redeemRef.id,
