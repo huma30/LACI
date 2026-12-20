@@ -10,7 +10,6 @@ import {
   FileSpreadsheet,
   FolderTree,
   Loader2,
-  LogIn,
   LogOut,
   MapPin,
   Package,
@@ -137,8 +136,6 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
     tenantId,
     isAuthReady,
     isFirestoreAuthorized,
-    isFreeAccess,
-    openLogin,
     signOut,
     createStaffAccount,
     updateStaffAccount,
@@ -148,26 +145,26 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
 
   const activeTenantId = resolveTenantId(tenantId);
   const allowedTabs = useMemo(
-    () => getAllowedAdminTabs(adminProfile, isFreeAccess),
-    [adminProfile, isFreeAccess]
+    () => getAllowedAdminTabs(adminProfile),
+    [adminProfile]
   );
   const visibleTabs = useMemo(
     () => TAB_ITEMS.filter((item) => allowedTabs.includes(item.id)),
     [allowedTabs]
   );
-  const canManageMaster = canManageCatalogMaster(adminProfile, isFreeAccess);
-  const canAdjustStock = canAdjustOperationalStock(adminProfile, isFreeAccess);
-  const canManageSettings = canManageStoreSettings(adminProfile, isFreeAccess);
-  const canCancelOrders = canCancelOrVoidOrder(adminProfile, isFreeAccess);
+  const canManageMaster = canManageCatalogMaster(adminProfile);
+  const canAdjustStock = canAdjustOperationalStock(adminProfile);
+  const canManageSettings = canManageStoreSettings(adminProfile);
+  const canCancelOrders = canCancelOrVoidOrder(adminProfile);
   const allowedOrderStatusValues = useMemo(
-    () => getAllowedOrderStatusOptionsForRole(adminProfile, isFreeAccess),
+    () => getAllowedOrderStatusOptionsForRole(adminProfile),
     [adminProfile, isFreeAccess]
   );
   const assignableStaffRoles = useMemo(
     () => getAssignableStaffRoles(adminProfile?.role),
     [adminProfile?.role]
   );
-  const canManageStaffAccounts = !isFreeAccess && hasRole(['SUPER_ADMIN', 'ADMIN']);
+  const canManageStaffAccounts = hasRole(['SUPER_ADMIN', 'ADMIN']);
 
   const [activeTab, setActiveTab] = useState<AdminTab>('OVERVIEW');
   const [overviewKpiScope, animateOverviewKpis] = useAnimate();
@@ -287,7 +284,7 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
       return;
     }
 
-    if (canSeedCatalog(adminProfile, isFreeAccess)) {
+    if (canSeedCatalog(adminProfile)) {
       void FirestoreService.initializeSeedDataIfEmpty();
     }
 
@@ -307,7 +304,7 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
       FirestoreService.subscribeAnalyticsDaily(setAnalyticsDaily),
     ];
     return () => unsubs.forEach((u) => u());
-  }, [isAuthReady, isFirestoreAuthorized, isFreeAccess, adminProfile?.role, adminProfile?.isActive]);
+  }, [isAuthReady, isFirestoreAuthorized, adminProfile?.role, adminProfile?.isActive]);
 
   useEffect(() => {
     if (!isAuthReady || !isFirestoreAuthorized || !canManageStaffAccounts) {
@@ -881,7 +878,7 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
               {adminProfile?.name || 'Admin LACI'}
             </p>
             <p className="text-[10px] text-[#9A9AA6] truncate">
-              {isFreeAccess ? 'Mode Uji Dev (Free Access)' : getRoleDisplayLabel(adminProfile?.role)}
+              {getRoleDisplayLabel(adminProfile?.role)}
             </p>
           </div>
           <button
@@ -894,31 +891,12 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
           </button>
           <button
             type="button"
-            onClick={() => {
-              if (isFreeAccess) {
-                openLogin();
-              } else {
-                void signOut();
-              }
-            }}
+            onClick={() => void signOut()}
             data-testid="admin-sidebar-auth-btn"
-            className={`w-full py-2.5 px-4 floating-pill-btn border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer ${
-              isFreeAccess
-                ? 'bg-[#FF4500]/12 border-[#FF4500]/35 hover:bg-[#FF4500]/20 text-[#FF7847]'
-                : 'bg-rose-500/12 border-rose-500/30 hover:bg-rose-500/20 text-rose-200'
-            }`}
+            className="w-full py-2.5 px-4 floating-pill-btn border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer bg-rose-500/12 border-rose-500/30 hover:bg-rose-500/20 text-rose-200"
           >
-            {isFreeAccess ? (
-              <>
-                <LogIn className="w-3.5 h-3.5" />
-                <span>Login / Log Out</span>
-              </>
-            ) : (
-              <>
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Log Out</span>
-              </>
-            )}
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Log Out</span>
           </button>
         </div>
       </aside>
@@ -942,7 +920,7 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
                 Panel Admin LACI
               </h1>
               <p className="text-[10px] text-[#9A9AA6] truncate">
-                {isFreeAccess ? 'Mode Uji Dev' : adminProfile?.name}
+                {adminProfile?.name}
               </p>
             </div>
           </div>
@@ -950,22 +928,12 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => {
-                if (isFreeAccess) {
-                  openLogin();
-                } else {
-                  void signOut();
-                }
-              }}
-              aria-label={isFreeAccess ? 'Login atau Log Out Staf' : 'Log Out'}
-              className={`px-3 py-1.5 floating-pill-btn border text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer ${
-                isFreeAccess
-                  ? 'bg-[#FF4500]/12 border-[#FF4500]/35 text-[#FF7847]'
-                  : 'bg-rose-500/15 border-rose-500/30 text-rose-200'
-              }`}
+              onClick={() => void signOut()}
+              aria-label="Log Out"
+              className="px-3 py-1.5 floating-pill-btn border text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer bg-rose-500/15 border-rose-500/30 text-rose-200"
             >
-              {isFreeAccess ? <LogIn className="w-3.5 h-3.5" /> : <LogOut className="w-3.5 h-3.5" />}
-              <span>{isFreeAccess ? 'Login' : 'Log Out'}</span>
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Log Out</span>
             </button>
             <button
               type="button"
@@ -1761,8 +1729,8 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
                   categories={categories}
                   snapshots={promotionSnapshots}
                   tenantId={activeTenantId}
-                  canEditPromos={canEditPromos(adminProfile, isFreeAccess)}
-                  canDeletePromos={canDeletePromos(adminProfile, isFreeAccess)}
+                  canEditPromos={canEditPromos(adminProfile)}
+                  canDeletePromos={canDeletePromos(adminProfile)}
                   onToast={showToast}
                   onRequestDelete={setDeleteConfirm}
                 />
@@ -1790,12 +1758,10 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
                         <div className="flex justify-between gap-2">
                           <span className="text-[#9A9AA6]">Peran</span>
                           <span className="font-bold text-[#FF7847]">
-                            {isFreeAccess
-                              ? 'Mode Uji Dev (Free Access)'
-                              : getRoleDisplayLabel(adminProfile?.role)}
+                            {getRoleDisplayLabel(adminProfile?.role)}
                           </span>
                         </div>
-                        {!isFreeAccess && adminProfile?.email && (
+                        {adminProfile?.email && (
                           <div className="flex justify-between gap-2">
                             <span className="text-[#9A9AA6]">Email</span>
                             <span className="font-semibold text-[#D1D1DA] truncate">
@@ -1805,25 +1771,14 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
                         )}
                       </div>
 
-                      {isFreeAccess ? (
-                        <button
-                          type="button"
-                          onClick={openLogin}
-                          className="w-full clay-button-primary py-3 px-4 text-xs flex items-center justify-center gap-2 cursor-pointer"
-                        >
-                          <LogIn className="w-4 h-4" />
-                          <span>Masuk Akun Staf</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => void signOut()}
-                          className="w-full py-3 px-4 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-                        >
-                          <LogOut className="w-4 h-4" />
-                          <span>Log Out</span>
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => void signOut()}
+                        className="w-full py-3 px-4 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <LogOut className="w-4 h-4" />
+                        <span>Log Out</span>
+                      </button>
                     </div>
 
                     <div className="clay-card rounded-2xl p-5 space-y-4">
