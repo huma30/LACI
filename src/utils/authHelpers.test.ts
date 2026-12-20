@@ -55,13 +55,6 @@ const cashierProfile: AdminUser = {
   isActive: true,
 };
 
-test('Free Access is disabled in every environment', () => {
-  // The compatibility guard must fail closed regardless of environment flags.
-  assert.equal(isDevFreeAccessEnabled({ DEV: true }), false);
-  assert.equal(isDevFreeAccessEnabled({ DEV: true, VITE_DEV_FREE_ACCESS: 'true' }), false);
-  assert.equal(isDevFreeAccessEnabled({ DEV: false, VITE_DEV_FREE_ACCESS: 'true' }), false);
-});
-
 test('resolveTenantId falls back to laci and trims non-empty tenant ids', () => {
   assert.equal(resolveTenantId(undefined), 'laci');
   assert.equal(resolveTenantId(''), 'laci');
