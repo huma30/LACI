@@ -17,8 +17,11 @@ import { FirestoreService } from '../../services/firestoreService';
 import {
   DEFAULT_TENANT_ID,
   getPromoRuntimeStatus,
+  isPromoEligibleNow,
+  periodsOverlap,
   PromoRuntimeStatus,
   resolvePromoEffectiveProductIds,
+  sortPromosDeterministically,
   validatePromoConfig,
 } from '../../services/promotionEngine';
 import {
@@ -78,13 +81,14 @@ function getRuntimeStatusBadge(status: PromoRuntimeStatus): {
   }
 }
 
-function formatPromoTypeLabel(type: PromoType): string {
-  switch (type) {
-    case 'PAIR_PRICING':
-    case 'MIX_MATCH':
-      return 'Pair Pricing / Mix & Match';
+function formatPromoTypeLabel(promo: Pick<Promo, 'type' | 'minTotalQuantity'>): string {
+  switch (promo.type) {
     case 'BUNDLE_DISCOUNT':
       return 'Bundle Diskon';
+    case 'MIX_MATCH':
+    case 'PAIR_PRICING':
+    default:
+      return 'Pair Pricing (Kelipatan 2)';
   }
 }
 
@@ -137,6 +141,54 @@ export const PromotionManagementTab: React.FC<PromotionManagementTabProps> = ({
   const [conflictPolicy, setConflictPolicy] = useState<PromoConflictPolicy>('HIGHEST_PRIORITY');
 
   const productMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+
+  const activeOverrideWinnersMap = useMemo(() => {
+    const map = new Map<string, Promo[]>();
+    const activePromos = sortPromosDeterministically(
+      promos.filter((p) => isPromoEligibleNow(p, effectiveTenantId))
+    );
+    const effectiveIdsByPromo = new Map<string, Set<string>>();
+    for (const p of activePromos) {
+      effectiveIdsByPromo.set(p.id, new Set(resolvePromoEffectiveProductIds(p, products)));
+    }
+    for (let i = 0; i < activePromos.length; i += 1) {
+      const candidate = activePromos[i];
+      const candIds = effectiveIdsByPromo.get(candidate.id) || new Set<string>();
+      if (candIds.size === 0) continue;
+      const winners: Promo[] = [];
+      for (let j = 0; j < i; j += 1) {
+        const earlier = activePromos[j];
+        if (
+          !periodsOverlap(
+            candidate.startAt,
+            candidate.endAt,
+            earlier.startAt,
+            earlier.endAt
+          )
+        ) {
+          continue;
+        }
+        const earlierIds = effectiveIdsByPromo.get(earlier.id);
+        if (!earlierIds) continue;
+        const hasOverlap = Array.from(candIds).some((pid) => earlierIds.has(pid));
+        if (hasOverlap) {
+          winners.push(earlier);
+        }
+      }
+      if (winners.length > 0) {
+        map.set(candidate.id, winners);
+      }
+    }
+    return map;
+  }, [promos, products, effectiveTenantId]);
+
+  const sampleNormalPrice = useMemo(() => {
+    for (const pid of selectedProductIds) {
+      const prod = productMap.get(pid);
+      if (prod && prod.price > 0) return prod.price;
+    }
+    return 2000;
+  }, [selectedProductIds, productMap]);
 
   const promoUsageMap = useMemo(() => {
     const map = new Map<string, { count: number; totalDiscount: number }>();
@@ -221,13 +273,19 @@ export const PromotionManagementTab: React.FC<PromotionManagementTabProps> = ({
   };
 
   const openEditForm = (promo: Promo) => {
+    const normalizedType: PromoType =
+      promo.type === 'BUNDLE_DISCOUNT' ? 'BUNDLE_DISCOUNT' : 'PAIR_PRICING';
     setEditingPromo(promo);
     setName(promo.name);
     setDescription(promo.description || '');
-    setPromoType(promo.type || 'PAIR_PRICING');
+    setPromoType(normalizedType);
     setGroupingMode(promo.groupingMode || 'SHARED_MIX_MATCH');
     setPromoPriceStr(String(promo.promoPricePerItem ?? 1500));
-    setMinQtyStr(String(promo.minTotalQuantity ?? 2));
+    setMinQtyStr(
+      normalizedType === 'PAIR_PRICING'
+        ? '2'
+        : String(promo.minTotalQuantity ?? 2)
+    );
     setDiscountType(promo.discountType || 'FIXED_AMOUNT');
     setDiscountValueStr(String(promo.discountValue ?? 2000));
     setSelectedProductIds(getInitialPromoProductIds(promo, products));
@@ -370,6 +428,7 @@ export const PromotionManagementTab: React.FC<PromotionManagementTabProps> = ({
             const badge = getRuntimeStatusBadge(status);
             const effectiveProductIds = resolvePromoEffectiveProductIds(promo, products);
             const usage = promoUsageMap.get(promo.id);
+            const overrideWinners = activeOverrideWinnersMap.get(promo.id) || [];
 
             return (
               <div
@@ -381,7 +440,7 @@ export const PromotionManagementTab: React.FC<PromotionManagementTabProps> = ({
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="px-2 py-0.5 rounded-md bg-[#FF4500]/15 border border-[#FF4500]/30 text-[10px] font-extrabold text-[#FF8A5C]">
-                          {formatPromoTypeLabel(promo.type)}
+                          {formatPromoTypeLabel(promo)}
                         </span>
                         <span className="px-2 py-0.5 rounded-md bg-white/6 text-[10px] font-bold text-[#D1D1DA]">
                           {formatGroupingModeLabel(promo.groupingMode)}
@@ -436,6 +495,19 @@ export const PromotionManagementTab: React.FC<PromotionManagementTabProps> = ({
                       </span>
                     </div>
                   </div>
+
+                  {overrideWinners.length > 0 && (
+                    <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 flex items-start gap-2">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                      <p className="leading-snug">
+                        Produk bentrok dengan promo aktif{' '}
+                        <span className="font-bold">
+                          &ldquo;{overrideWinners[0].name}&rdquo; (#{overrideWinners[0].priority ?? 10})
+                        </span>{' '}
+                        yang dievaluasi lebih dulu. Nonaktifkan salah satu agar tidak tertimpa.
+                      </p>
+                    </div>
+                  )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9A9AA6]">
                     <span className="inline-flex items-center gap-1">
@@ -596,13 +668,23 @@ export const PromotionManagementTab: React.FC<PromotionManagementTabProps> = ({
               <select
                 id="promo-type"
                 value={promoType}
-                onChange={(e) => setPromoType(e.target.value as PromoType)}
+                onChange={(e) => {
+                  const nextType = e.target.value as PromoType;
+                  setPromoType(nextType);
+                  if (nextType === 'PAIR_PRICING') {
+                    setMinQtyStr('2');
+                  }
+                }}
                 className="w-full px-3 py-2.5 rounded-xl bg-[#1C1C22] border border-white/10 text-xs text-[#F5F5F7] font-semibold"
               >
-                <option value="PAIR_PRICING">Pair Pricing / Mix &amp; Match</option>
-                <option value="MIX_MATCH">Mix &amp; Match (Kompatibel)</option>
+                <option value="PAIR_PRICING">Pair Pricing / Mix &amp; Match (Kelipatan 2 — ke-3 normal)</option>
                 <option value="BUNDLE_DISCOUNT">Bundle Diskon</option>
               </select>
+              <p className="text-[10px] text-[#9A9AA6] mt-1 leading-snug">
+                {promoType === 'PAIR_PRICING'
+                  ? 'Kelipatan 2 dapat harga promo; item ke-3 atau sisa ganjil otomatis harga normal (sejenis maupun campur).'
+                  : 'Diskon diterapkan per paket kelipatan minimal item.'}
+              </p>
             </div>
 
             {promoType !== 'PAIR_PRICING' ? (
@@ -706,6 +788,68 @@ export const PromotionManagementTab: React.FC<PromotionManagementTabProps> = ({
               </button>
             </div>
           </div>
+
+          {promoType === 'PAIR_PRICING' && (
+            <div className="rounded-2xl bg-[#141418] border border-white/10 p-3 space-y-1.5 text-[11px]">
+              {(() => {
+                const previewPromo = Math.max(
+                  0,
+                  Math.round(Number(promoPriceStr) || 0)
+                );
+                const previewNormal = sampleNormalPrice;
+                return (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-extrabold text-[#F5F5F7]">
+                        Simulasi Skema Harga (Normal Rp{' '}
+                        {previewNormal.toLocaleString('id-ID')} &rarr; Promo Rp{' '}
+                        {previewPromo.toLocaleString('id-ID')})
+                      </span>
+                      <span className="text-[10px] font-bold text-emerald-300">
+                        {groupingMode === 'SHARED_MIX_MATCH'
+                          ? 'Sejenis & Campur'
+                          : 'Hanya Sejenis'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[10px] text-[#D1D1DA] tabular-nums">
+                      <span>
+                        1 pcs = 1 &times; {previewNormal.toLocaleString('id-ID')} ={' '}
+                        <strong className="text-[#F5F5F7]">
+                          Rp {previewNormal.toLocaleString('id-ID')}
+                        </strong>
+                      </span>
+                      <span>
+                        2 pcs = 2 &times; {previewPromo.toLocaleString('id-ID')} ={' '}
+                        <strong className="text-emerald-300">
+                          Rp {(2 * previewPromo).toLocaleString('id-ID')}
+                        </strong>
+                      </span>
+                      <span>
+                        3 pcs = (2 &times; {previewPromo.toLocaleString('id-ID')}) + (1 &times;{' '}
+                        {previewNormal.toLocaleString('id-ID')}) ={' '}
+                        <strong className="text-emerald-300">
+                          Rp {(2 * previewPromo + previewNormal).toLocaleString('id-ID')}
+                        </strong>
+                      </span>
+                      <span>
+                        4 pcs = 4 &times; {previewPromo.toLocaleString('id-ID')} ={' '}
+                        <strong className="text-emerald-300">
+                          Rp {(4 * previewPromo).toLocaleString('id-ID')}
+                        </strong>
+                      </span>
+                      <span className="sm:col-span-2">
+                        5 pcs = (4 &times; {previewPromo.toLocaleString('id-ID')}) + (1 &times;{' '}
+                        {previewNormal.toLocaleString('id-ID')}) ={' '}
+                        <strong className="text-emerald-300">
+                          Rp {(4 * previewPromo + previewNormal).toLocaleString('id-ID')}
+                        </strong>
+                      </span>
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+          )}
 
           {/* Dates & Active Toggle */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
@@ -884,7 +1028,7 @@ export const PromotionManagementTab: React.FC<PromotionManagementTabProps> = ({
         isOpen={Boolean(detailPromo)}
         onClose={() => setDetailPromo(null)}
         title={detailPromo?.name || 'Detail Promo'}
-        subtitle={detailPromo ? formatPromoTypeLabel(detailPromo.type) : undefined}
+        subtitle={detailPromo ? formatPromoTypeLabel(detailPromo) : undefined}
         maxWidth="max-w-lg"
       >
         {detailPromo && (

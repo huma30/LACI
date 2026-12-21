@@ -24,6 +24,7 @@ import { useAuth } from '../../context/AuthContext';
 import { soundService } from '../../services/audioNotification';
 import { FirestoreService } from '../../services/firestoreService';
 import {
+  canEditPromos,
   canSeedCatalog,
   getRoleDisplayLabel,
   resolveTenantId,
@@ -108,6 +109,7 @@ export const PosLayout: React.FC<PosLayoutProps> = ({
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const prevPendingWebCount = useRef<number>(0);
+  const migratedLegacyPromoIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (!shouldInitializeFirestoreData({ isAuthReady, isFirestoreAuthorized })) {
@@ -140,6 +142,32 @@ export const PosLayout: React.FC<PosLayoutProps> = ({
     adminProfile?.isActive,
     activeTenantId,
   ]);
+
+  useEffect(() => {
+    if (!isFirestoreAuthorized || !canEditPromos(adminProfile) || promos.length === 0) {
+      return;
+    }
+    const legacyPromos = promos.filter(
+      (p) =>
+        !migratedLegacyPromoIdsRef.current.has(p.id) &&
+        (p.type === 'MIX_MATCH' ||
+          (p.type === 'PAIR_PRICING' && Number(p.minTotalQuantity) > 2))
+    );
+    if (legacyPromos.length === 0) return;
+
+    legacyPromos.forEach((p) => {
+      migratedLegacyPromoIdsRef.current.add(p.id);
+      void FirestoreService.savePromo({
+        ...p,
+        tenantId: p.tenantId || activeTenantId,
+        type: 'PAIR_PRICING',
+        groupingMode: p.groupingMode || 'SHARED_MIX_MATCH',
+        minTotalQuantity: 2,
+      }).catch(() => {
+        // Non-blocking cleanup; promotionEngine already enforces Pair Pricing
+      });
+    });
+  }, [isFirestoreAuthorized, adminProfile, promos, activeTenantId]);
 
   const pendingWebOrders = useMemo(
     () => orders.filter((o) => o.source === 'WEB' && o.status === 'PENDING'),
@@ -662,25 +690,41 @@ export const PosLayout: React.FC<PosLayoutProps> = ({
             data-testid="cart-promo-summary"
             className="rounded-2xl bg-emerald-500/10 border border-emerald-500/25 p-2.5 space-y-1.5"
           >
-            {totals.promotionSnapshots.map((snap) => (
-              <div key={snap.promotionId} className="space-y-1 text-[11px]">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1 font-extrabold text-emerald-300 truncate">
-                    <Tag className="w-3 h-3 shrink-0" />
-                    <span className="truncate">{snap.promotionName}</span>
-                  </span>
-                  <span className="font-extrabold text-emerald-300 tabular-nums shrink-0">
-                    -Rp {snap.discountAmount.toLocaleString('id-ID')}
-                  </span>
+            {totals.promotionSnapshots.map((snap) => {
+              const promoPartTotal = snap.promoQuantity * snap.promoUnitPrice;
+              const normalPartTotal = Math.max(0, snap.finalAmount - promoPartTotal);
+              return (
+                <div key={snap.promotionId} className="space-y-1 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 font-extrabold text-emerald-300 truncate">
+                      <Tag className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{snap.promotionName}</span>
+                    </span>
+                    <span className="font-extrabold text-emerald-300 tabular-nums shrink-0">
+                      -Rp {snap.discountAmount.toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-[#D1D1DA] tabular-nums leading-snug">
+                    {snap.promotionType === 'BUNDLE_DISCOUNT' ? (
+                      <>
+                        Paket promo: {snap.promoQuantity} item = Rp{' '}
+                        {snap.finalAmount.toLocaleString('id-ID')}
+                        {snap.normalQuantity > 0 ? ` (${snap.normalQuantity} normal)` : ''}
+                      </>
+                    ) : (
+                      <>
+                        {snap.promoQuantity} &times; Rp{' '}
+                        {snap.promoUnitPrice.toLocaleString('id-ID')} (Rp{' '}
+                        {promoPartTotal.toLocaleString('id-ID')})
+                        {snap.normalQuantity > 0
+                          ? ` + ${snap.normalQuantity} normal (Rp ${normalPartTotal.toLocaleString('id-ID')}) = Rp ${snap.finalAmount.toLocaleString('id-ID')}`
+                          : ''}
+                      </>
+                    )}
+                  </p>
                 </div>
-                <p className="text-[10px] text-[#D1D1DA] tabular-nums leading-snug">
-                  Harga promo: {snap.promoQuantity} × Rp{' '}
-                  {snap.promoUnitPrice.toLocaleString('id-ID')} = Rp{' '}
-                  {(snap.promoQuantity * snap.promoUnitPrice).toLocaleString('id-ID')}
-                  {snap.normalQuantity > 0 ? ` · ${snap.normalQuantity} normal` : ''}
-                </p>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 

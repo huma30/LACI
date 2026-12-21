@@ -176,6 +176,13 @@ test('Mode 2 (SHARED_MIX_MATCH): deterministic cart-insertion order for differin
   assert.equal(snap.finalAmount, 5500);
   assert.equal(snap.discountAmount, 2000);
   assert.equal(snap.finalAmount + snap.discountAmount, snap.normalPriceSnapshot);
+
+  const thirdProductBreakdown = snap.itemBreakdown.find((d) => d.productId === midC.id);
+  assert.ok(thirdProductBreakdown);
+  assert.equal(thirdProductBreakdown.promoQuantity, 0);
+  assert.equal(thirdProductBreakdown.normalQuantity, 1);
+  assert.equal(thirdProductBreakdown.discountAmount, 0);
+  assert.equal(thirdProductBreakdown.finalAmount, 2500);
 });
 
 test('Non-promo products stay at normal price and dynamic cart qty updates recalculate cleanly', () => {
@@ -414,13 +421,13 @@ test('validatePromoConfig enforces BUNDLE_DISCOUNT and minTotalQuantity rules', 
   assert.equal(goodBundle.isValid, true);
 });
 
-test('Legacy category Mix & Match (minTotalQuantity >= 3) & wholesale tier interaction avoids double deduction', () => {
+test('Legacy MIX_MATCH (minTotalQuantity >= 3) is upgraded to Pair Pricing & wholesale tier interaction avoids double deduction', () => {
   const tahu = makeProduct('prod-tahu', 'Tahu Crispy', 2500, 'cat-gorengan');
   const legacyGorenganPromo: Promo = {
     id: 'promo-gorengan-hemat',
     tenantId: DEFAULT_TENANT_ID,
     name: 'Mix & Match Gorengan Hemat',
-    description: 'Minimal 3 pcs Rp 2.000/pcs',
+    description: 'Pair pricing Rp 2.000/pcs',
     type: 'MIX_MATCH',
     groupingMode: 'SHARED_MIX_MATCH',
     isActive: true,
@@ -429,10 +436,15 @@ test('Legacy category Mix & Match (minTotalQuantity >= 3) & wholesale tier inter
     promoPricePerItem: 2000,
   };
 
-  // Qty 2 does NOT meet threshold 3 even when groupingMode is present
-  const belowThreshold = PricingEngine.calculateCartTotals([makeCartItem(tahu, 2)], [legacyGorenganPromo]);
-  assert.equal(belowThreshold.promoDiscount, 0);
-  assert.equal(belowThreshold.total, 5000);
+  // Qty 2 pairs under new Pair Pricing rule even with legacy minTotalQuantity: 3 field
+  const twoPcs = PricingEngine.calculateCartTotals([makeCartItem(tahu, 2)], [legacyGorenganPromo]);
+  assert.equal(twoPcs.promoDiscount, 1000);
+  assert.equal(twoPcs.total, 4000);
+
+  // Qty 3 leaves 3rd item at normal price: (2 * 2000) + (1 * 2500) = 6500
+  const threePcs = PricingEngine.calculateCartTotals([makeCartItem(tahu, 3)], [legacyGorenganPromo]);
+  assert.equal(threePcs.promoDiscount, 1000);
+  assert.equal(threePcs.total, 6500);
 
   // Wholesale price already drops unitPrice to 2000 for 5 pcs -> promo discount is 0 (no double deduction)
   const wholesaleItem: CartItem = {
@@ -450,11 +462,13 @@ test('Legacy category Mix & Match (minTotalQuantity >= 3) & wholesale tier inter
 test('Unmet high-priority promo NEVER claims or blocks lower-priority eligible promo', () => {
   const unmetHighPromo: Promo = {
     ...sharedPromo,
-    id: 'promo-high-min4',
-    name: 'Minimal 4 pcs Rp1.100',
-    type: 'MIX_MATCH',
+    id: 'promo-high-bundle4',
+    name: 'Bundle 4 pcs Diskon Rp1.500',
+    type: 'BUNDLE_DISCOUNT',
     minTotalQuantity: 4,
-    promoPricePerItem: 1100,
+    discountType: 'FIXED_AMOUNT',
+    discountValue: 1500,
+    promoPricePerItem: undefined,
     priority: 1,
   };
   const fallbackLowPromo: Promo = {
@@ -466,7 +480,7 @@ test('Unmet high-priority promo NEVER claims or blocks lower-priority eligible p
     priority: 10,
   };
 
-  // Cart has 2 pcs -> high priority (min 4) is NOT met, so low priority (min 2) must apply cleanly
+  // Cart has 2 pcs -> high priority (bundle min 4) is NOT met, so low priority (pair min 2) must apply cleanly
   const res = evaluateCartPromotions([makeCartItem(prodA, 2)], [unmetHighPromo, fallbackLowPromo]);
   assert.equal(res.totalDiscount, 1000);
   assert.deepEqual(res.appliedPromoNames, ['Pair Rp1.500']);
@@ -507,4 +521,32 @@ test('Unpaired residual units cascade to lower-priority promo without double dis
   assert.deepEqual(totals.appliedPromoNames, ['Individual Rp1.300', 'Shared Sisa Rp1.500']);
 });
 
+test('PAIR_PRICING + SHARED_MIX_MATCH matches exact 1-to-5 pcs schedule (normal 2000, promo 1500) for same and mixed items', () => {
+  const cases: Array<{ label: string; items: CartItem[]; promoQty: number; normalQty: number; expectedTotal: number }> = [
+    { label: '1 pcs sejenis', items: [makeCartItem(prodA, 1)], promoQty: 0, normalQty: 1, expectedTotal: 2000 },
+    { label: '2 pcs sejenis', items: [makeCartItem(prodA, 2)], promoQty: 2, normalQty: 0, expectedTotal: 3000 },
+    { label: '2 pcs campur', items: [makeCartItem(prodA, 1), makeCartItem(prodB, 1)], promoQty: 2, normalQty: 0, expectedTotal: 3000 },
+    { label: '3 pcs sejenis', items: [makeCartItem(prodA, 3)], promoQty: 2, normalQty: 1, expectedTotal: 5000 },
+    { label: '3 pcs campur (A2+B1)', items: [makeCartItem(prodA, 2), makeCartItem(prodB, 1)], promoQty: 2, normalQty: 1, expectedTotal: 5000 },
+    { label: '3 pcs campur (A1+B1+C1)', items: [makeCartItem(prodA, 1), makeCartItem(prodB, 1), makeCartItem(prodC, 1)], promoQty: 2, normalQty: 1, expectedTotal: 5000 },
+    { label: '4 pcs sejenis', items: [makeCartItem(prodA, 4)], promoQty: 4, normalQty: 0, expectedTotal: 6000 },
+    { label: '4 pcs campur (A2+B2)', items: [makeCartItem(prodA, 2), makeCartItem(prodB, 2)], promoQty: 4, normalQty: 0, expectedTotal: 6000 },
+    { label: '5 pcs sejenis', items: [makeCartItem(prodA, 5)], promoQty: 4, normalQty: 1, expectedTotal: 8000 },
+    { label: '5 pcs campur (A2+B2+C1)', items: [makeCartItem(prodA, 2), makeCartItem(prodB, 2), makeCartItem(prodC, 1)], promoQty: 4, normalQty: 1, expectedTotal: 8000 },
+  ];
+
+  for (const c of cases) {
+    const totals = PricingEngine.calculateCartTotals(c.items, [sharedPromo]);
+    assert.equal(totals.total, c.expectedTotal, `${c.label}: total mismatch`);
+    if (c.promoQty === 0) {
+      assert.equal(totals.promotionSnapshots.length, 0, `${c.label}: expected no snapshot`);
+    } else {
+      assert.equal(totals.promotionSnapshots.length, 1, `${c.label}: expected 1 snapshot`);
+      const snap = totals.promotionSnapshots[0];
+      assert.equal(snap.promoQuantity, c.promoQty, `${c.label}: promoQuantity mismatch`);
+      assert.equal(snap.normalQuantity, c.normalQty, `${c.label}: normalQuantity mismatch`);
+      assert.equal(snap.finalAmount, c.expectedTotal, `${c.label}: snapshot finalAmount mismatch`);
+    }
+  }
+});
 

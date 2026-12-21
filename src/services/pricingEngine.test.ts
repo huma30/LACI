@@ -81,11 +81,11 @@ test('PricingEngine computes Mix & Match discount across portion components', ()
   ];
 
   const totals = PricingEngine.calculateCartTotals(portionCart, [samplePromo], 500);
-  // Eligible qty = 3 -> savings = 2*(2500-2000) + 1*(3000-2000) = 2000
+  // Pair Pricing pairs first 2 items (2x Tahu @ 2500 -> 2000 = 1000 savings), 3rd item (Otak-Otak 3000) stays normal
   assert.equal(totals.subtotal, 8000);
-  assert.equal(totals.mixMatchDiscount, 2000);
+  assert.equal(totals.mixMatchDiscount, 1000);
   assert.equal(totals.manualDiscount, 500);
-  assert.equal(totals.total, 5500);
+  assert.equal(totals.total, 6500);
 });
 
 test('PricingEngine validates cash payment exact & underpayment', () => {
@@ -139,8 +139,8 @@ test('PricingEngine enforces lowest-price-wins between wholesale tiers and promo
   ];
   const resA = PricingEngine.calculateCartTotals(cartA, [samplePromo]);
   assert.equal(resA.subtotal, 9600); // 3 * (2200 + 1000)
-  assert.equal(resA.promoDiscount, 600); // 3 * (2200 - 2000), modifiers untouched
-  assert.equal(resA.total, 9000); // 3 * 2000 + 3 * 1000
+  assert.equal(resA.promoDiscount, 400); // 2 * (2200 - 2000), 3rd stays normal (2200), modifiers untouched
+  assert.equal(resA.total, 9200); // 2 * 2000 + 2200 + 3 * 1000
 
   // Case B: wholesale qty 5 = Rp 1.800 < promo Rp 2.000 -> wholesale stays (no upward pricing, promoDiscount = 0)
   const wholesale5Unit = PricingEngine.calculateUnitPrice(snackProd, 5);

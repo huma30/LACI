@@ -315,12 +315,20 @@ export const SEED_PRODUCTS: Product[] = [
 export const SEED_PROMOS: Promo[] = [
   {
     id: 'promo-gorengan-hemat',
-    name: 'Mix & Match Gorengan Hemat',
-    description: 'Campur minimal 3 pcs gorengan apa saja hanya Rp 2.000/pcs!',
-    type: 'MIX_MATCH',
+    name: 'Pair Pricing Gorengan Hemat',
+    description: 'Beli kelipatan 2 pcs gorengan hanya Rp 2.000/pcs (item ke-3/ganjil harga normal).',
+    type: 'PAIR_PRICING',
+    groupingMode: 'SHARED_MIX_MATCH',
     isActive: true,
-    eligibleCategoryIds: ['cat-gorengan'],
-    minTotalQuantity: 3,
+    eligibleProductIds: [
+      'prod-tahu-crispy',
+      'prod-tempe-mendoan',
+      'prod-cireng-rujak',
+      'prod-otak-otak',
+    ],
+    minTotalQuantity: 2,
     promoPricePerItem: 2000,
+    priority: 10,
+    conflictPolicy: 'HIGHEST_PRIORITY',
   },
 ];

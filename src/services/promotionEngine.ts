@@ -262,15 +262,7 @@ export function validatePromoConfig(
 }
 
 function isPairPricingRule(promo: Promo): boolean {
-  if (promo.type === 'BUNDLE_DISCOUNT') return false;
-  if (promo.type === 'PAIR_PRICING') return true;
-  if (promo.groupingMode !== undefined) {
-    const minQty = Number(promo.minTotalQuantity);
-    return !Number.isFinite(minQty) || minQty <= 2;
-  }
-  const minQty = Number(promo.minTotalQuantity);
-  if (!Number.isFinite(minQty) || minQty <= 2) return true;
-  return false;
+  return promo.type !== 'BUNDLE_DISCOUNT';
 }
 
 function resolveGroupingMode(promo: Promo): PromoGroupingMode {
@@ -325,7 +317,7 @@ function matchesPromo(slot: CartUnitSlot, promo: Promo): boolean {
   return false;
 }
 
-function sortPromosDeterministically(promos: Promo[]): Promo[] {
+export function sortPromosDeterministically(promos: Promo[]): Promo[] {
   return [...promos].sort((a, b) => {
     const priA = Number.isFinite(Number(a.priority)) ? Number(a.priority) : 10;
     const priB = Number.isFinite(Number(b.priority)) ? Number(b.priority) : 10;
@@ -501,7 +493,8 @@ export function evaluateCartPromotions(
       } else {
         assignedUnits.push(...assignBundleSlots(matchedSlots, minQty, dType, dVal));
       }
-    } else if (pairRule) {
+    } else {
+      // PAIR_PRICING (also enforces kelipatan 2 for any legacy MIX_MATCH docs)
       if (groupingMode === 'INDIVIDUAL_PRODUCT') {
         const productOrder: string[] = [];
         const byProduct = new Map<string, CartUnitSlot[]>();
@@ -539,17 +532,6 @@ export function evaluateCartPromotions(
           });
         });
       }
-    } else {
-      // Legacy threshold Mix & Match (e.g. minTotalQuantity >= 3)
-      const isThresholdMet = matchedSlots.length >= minQty;
-      matchedSlots.forEach((slot) => {
-        const isPromoUnit = isThresholdMet && promoUnitPrice < slot.normalUnitPrice;
-        assignedUnits.push({
-          ...slot,
-          isPromoUnit,
-          effectivePrice: isPromoUnit ? promoUnitPrice : slot.normalUnitPrice,
-        });
-      });
     }
 
     const promoUnits = assignedUnits.filter((u) => u.isPromoUnit);
