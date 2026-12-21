@@ -31,26 +31,6 @@ const MANAGER_TABS: AdminTab[] = [
   'PROMOS',
 ];
 
-export interface DevEnvLike {
-  DEV?: boolean;
-  VITE_DEV_FREE_ACCESS?: string;
-}
-
-/**
- * Explicit development flag controlling temporary Free Access Mode.
- * Always returns false in production builds (`DEV !== true`) and can be
- * disabled during development via `VITE_DEV_FREE_ACCESS=false` to test
- * strict mandatory-login flows.
- */
-export function isDevFreeAccessEnabled(env?: DevEnvLike): boolean {
-  const source: DevEnvLike =
-    env ??
-    (typeof import.meta !== 'undefined' && (import.meta as unknown as { env?: DevEnvLike }).env
-      ? (import.meta as unknown as { env: DevEnvLike }).env
-      : {});
-  return source.DEV === true && source.VITE_DEV_FREE_ACCESS !== 'false';
-}
-
 export function resolveTenantId(tenantId?: string | null): string {
   const clean = (tenantId || '').trim();
   return clean || DEFAULT_TENANT_ID;
@@ -82,10 +62,8 @@ export function getRoleDisplayLabel(role?: Role | null): string {
 }
 
 export function canAccessAdminPanel(
-  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  isFreeAccess: boolean
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null
 ): boolean {
-  if (isFreeAccess) return true;
   if (!profile || !profile.isActive) return false;
   return (
     profile.role === 'SUPER_ADMIN' ||
@@ -95,10 +73,8 @@ export function canAccessAdminPanel(
 }
 
 export function getAllowedAdminTabs(
-  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  isFreeAccess: boolean
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null
 ): AdminTab[] {
-  if (isFreeAccess) return [...ALL_ADMIN_TABS];
   if (!profile || !profile.isActive) return [];
 
   switch (profile.role) {
@@ -114,10 +90,8 @@ export function getAllowedAdminTabs(
 }
 
 export function canManageStoreSettings(
-  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  isFreeAccess: boolean
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null
 ): boolean {
-  if (isFreeAccess) return true;
   return Boolean(
     profile?.isActive &&
       (profile.role === 'SUPER_ADMIN' || profile.role === 'ADMIN')
@@ -125,10 +99,8 @@ export function canManageStoreSettings(
 }
 
 export function canManageCatalogMaster(
-  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  isFreeAccess: boolean
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null
 ): boolean {
-  if (isFreeAccess) return true;
   return Boolean(
     profile?.isActive &&
       (profile.role === 'SUPER_ADMIN' || profile.role === 'ADMIN')
@@ -136,10 +108,8 @@ export function canManageCatalogMaster(
 }
 
 export function canAdjustOperationalStock(
-  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  isFreeAccess: boolean
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null
 ): boolean {
-  if (isFreeAccess) return true;
   return Boolean(
     profile?.isActive &&
       (profile.role === 'SUPER_ADMIN' ||
@@ -149,10 +119,8 @@ export function canAdjustOperationalStock(
 }
 
 export function canEditPromos(
-  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  isFreeAccess: boolean
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null
 ): boolean {
-  if (isFreeAccess) return true;
   return Boolean(
     profile?.isActive &&
       (profile.role === 'SUPER_ADMIN' ||
@@ -162,10 +130,8 @@ export function canEditPromos(
 }
 
 export function canDeletePromos(
-  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  isFreeAccess: boolean
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null
 ): boolean {
-  if (isFreeAccess) return true;
   return Boolean(
     profile?.isActive &&
       (profile.role === 'SUPER_ADMIN' || profile.role === 'ADMIN')
@@ -173,19 +139,32 @@ export function canDeletePromos(
 }
 
 export function canCancelOrVoidOrder(
-  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  isFreeAccess: boolean
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null
 ): boolean {
-  if (isFreeAccess) return true;
   return Boolean(
     profile?.isActive &&
       (profile.role === 'SUPER_ADMIN' || profile.role === 'ADMIN')
   );
 }
 
+export const ORDER_TERMINAL_STATUSES: readonly OrderStatus[] = ['CANCELLED', 'VOIDED'];
+
+const FORWARD_ORDER_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
+  PENDING: ['CONFIRMED', 'PREPARING', 'READY', 'COMPLETED'],
+  CONFIRMED: ['PREPARING', 'READY', 'COMPLETED'],
+  PREPARING: ['READY', 'COMPLETED'],
+  READY: ['COMPLETED'],
+  COMPLETED: [],
+  CANCELLED: [],
+  VOIDED: [],
+};
+
+export function requiresCancellationReason(status: OrderStatus): boolean {
+  return status === 'CANCELLED' || status === 'VOIDED';
+}
+
 export function getAllowedOrderStatusOptionsForRole(
-  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  isFreeAccess: boolean
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null
 ): OrderStatus[] {
   const operational: OrderStatus[] = [
     'PENDING',
@@ -194,10 +173,82 @@ export function getAllowedOrderStatusOptionsForRole(
     'READY',
     'COMPLETED',
   ];
-  if (canCancelOrVoidOrder(profile, isFreeAccess)) {
-    return [...operational, 'CANCELLED'];
+  if (canCancelOrVoidOrder(profile)) {
+    return [...operational, 'CANCELLED', 'VOIDED'];
   }
   return operational;
+}
+
+export function canTransitionOrderStatus(
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
+  fromStatus: OrderStatus,
+  toStatus: OrderStatus,
+  reason?: string
+): { allowed: boolean; reason?: string } {
+  if (!profile || !profile.isActive) {
+    return { allowed: false, reason: 'Sesi staf tidak aktif.' };
+  }
+  if (fromStatus === toStatus) {
+    return { allowed: true };
+  }
+  if (ORDER_TERMINAL_STATUSES.includes(fromStatus)) {
+    return {
+      allowed: false,
+      reason: 'Pesanan yang sudah dibatalkan atau di-void tidak dapat dibuka kembali.',
+    };
+  }
+  if (toStatus === 'CANCELLED') {
+    if (!canCancelOrVoidOrder(profile)) {
+      return {
+        allowed: false,
+        reason: 'Hanya Owner atau Admin yang dapat membatalkan pesanan.',
+      };
+    }
+    if (fromStatus === 'COMPLETED') {
+      return {
+        allowed: false,
+        reason: 'Pesanan yang sudah selesai harus menggunakan status Void dengan alasan tercatat.',
+      };
+    }
+    if (!reason || reason.trim().length < 3) {
+      return {
+        allowed: false,
+        reason: 'Alasan pembatalan wajib diisi minimal 3 karakter.',
+      };
+    }
+    return { allowed: true };
+  }
+  if (toStatus === 'VOIDED') {
+    if (!canCancelOrVoidOrder(profile)) {
+      return {
+        allowed: false,
+        reason: 'Hanya Owner atau Admin yang dapat melakukan void pesanan.',
+      };
+    }
+    if (!reason || reason.trim().length < 3) {
+      return {
+        allowed: false,
+        reason: 'Alasan void transaksi wajib diisi minimal 3 karakter.',
+      };
+    }
+    return { allowed: true };
+  }
+
+  const allowedNext = FORWARD_ORDER_TRANSITIONS[fromStatus] || [];
+  if (!allowedNext.includes(toStatus)) {
+    return {
+      allowed: false,
+      reason: `Transisi status dari ${fromStatus} ke ${toStatus} tidak diizinkan.`,
+    };
+  }
+  return { allowed: true };
+}
+
+export function sanitizeOrderIdempotencyDocId(idempotencyKey?: string | null): string | null {
+  const clean = (idempotencyKey || '').trim();
+  if (!clean) return null;
+  if (!/^[a-zA-Z0-9_-]{8,128}$/.test(clean)) return null;
+  return clean;
 }
 
 export function getAssignableStaffRoles(actorRole?: Role | null): Role[] {
@@ -282,10 +333,8 @@ export function shouldInitializeFirestoreData(params: {
 }
 
 export function canSeedCatalog(
-  profile: Pick<AdminUser, 'role' | 'isActive'> | null,
-  isFreeAccess: boolean
+  profile: Pick<AdminUser, 'role' | 'isActive'> | null
 ): boolean {
-  if (isFreeAccess) return true;
   return Boolean(
     profile?.isActive &&
       (profile.role === 'SUPER_ADMIN' || profile.role === 'ADMIN')

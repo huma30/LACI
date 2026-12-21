@@ -6,6 +6,7 @@
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "maxLength": 64 },
         "email": { "type": "string", "minLength": 3, "maxLength": 160 },
         "name": { "type": "string", "minLength": 1, "maxLength": 100 },
         "role": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN", "MANAGER", "CASHIER"] },
@@ -22,6 +23,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 64 },
         "storeName": { "type": "string", "maxLength": 100 },
         "storeTagline": { "type": "string", "maxLength": 160 },
         "address": { "type": "string", "maxLength": 300 },
@@ -42,6 +44,7 @@
         "pointsRedeemRate": { "type": "number" },
         "minPointRedemption": { "type": "number" },
         "lastNumber": { "type": "number" },
+        "lastOrderId": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "maxLength": 64 }
       }
     },
@@ -51,6 +54,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 64 },
         "name": { "type": "string", "minLength": 1, "maxLength": 80 },
         "sortOrder": { "type": "number" },
         "isActive": { "type": "boolean" },
@@ -70,6 +74,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 64 },
         "name": { "type": "string", "minLength": 1, "maxLength": 100 },
         "selectionType": { "type": "string", "enum": ["SINGLE", "MULTIPLE"] },
         "minSelection": { "type": "number" },
@@ -77,6 +82,7 @@
         "isRequired": { "type": "boolean" },
         "isActive": { "type": "boolean" },
         "items": { "type": "array" },
+        "lastStockOrderId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "maxLength": 64 },
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
@@ -88,6 +94,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 64 },
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
         "sku": { "type": "string", "maxLength": 64 },
         "description": { "type": "string", "maxLength": 500 },
@@ -100,6 +107,8 @@
         "stock": { "type": "number" },
         "wholesaleTiers": { "type": "array" },
         "modifierGroupIds": { "type": "array" },
+        "lastStockOrderId": { "type": "string", "maxLength": 128 },
+        "lastStockAuditId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "maxLength": 64 },
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
@@ -177,6 +186,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 64 },
         "name": { "type": "string", "minLength": 1, "maxLength": 100 },
         "whatsapp": { "type": "string", "minLength": 3, "maxLength": 32 },
         "pointsBalance": { "type": "number" },
@@ -193,6 +203,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 64 },
         "orderNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
         "source": { "type": "string", "enum": ["WEB", "POS"] },
         "status": { "type": "string", "enum": ["PENDING", "CONFIRMED", "PREPARING", "READY", "COMPLETED", "CANCELLED", "VOIDED"] },
@@ -212,9 +223,11 @@
         "amountPaid": { "type": "number" },
         "change": { "type": "number" },
         "splitPayments": { "type": "array" },
+        "cashierUid": { "type": "string", "maxLength": 128 },
         "cashierName": { "type": "string", "maxLength": 100 },
         "idempotencyKey": { "type": "string", "maxLength": 128 },
         "notes": { "type": "string", "maxLength": 500 },
+        "cancelReason": { "type": "string", "maxLength": 300 },
         "pointsEarned": { "type": "number" },
         "pointsRedeemed": { "type": "number" },
         "createdAt": { "type": "string", "maxLength": 64 },
@@ -228,13 +241,15 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 64 },
         "note": { "type": "string", "minLength": 1, "maxLength": 120 },
         "total": { "type": "number" },
         "heldAt": { "type": "string", "maxLength": 64 },
         "heldBy": { "type": "string", "maxLength": 100 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "items": { "type": "array" }
       },
-      "required": ["note", "total", "heldAt", "items"]
+      "required": ["note", "total", "heldAt", "items", "createdByUid"]
     },
     "PointLedgerEntry": {
       "title": "PointLedgerEntry",
@@ -242,6 +257,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 64 },
         "customerId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "orderId": { "type": "string", "maxLength": 128 },
         "type": { "type": "string", "enum": ["EARN", "REDEEM"] },
@@ -260,9 +276,11 @@
       "description": "Daily sales summary metrics keyed by YYYY-MM-DD.",
       "type": "object",
       "properties": {
+        "tenantId": { "type": "string", "maxLength": 64 },
         "dateKey": { "type": "string", "maxLength": 16 },
         "totalRevenue": { "type": "number" },
         "totalOrders": { "type": "number" },
+        "lastOrderId": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["dateKey", "totalRevenue", "totalOrders"]
@@ -273,6 +291,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 64 },
         "action": { "type": "string", "minLength": 1, "maxLength": 64 },
         "entityType": { "type": "string", "minLength": 1, "maxLength": 64 },
         "entityId": { "type": "string", "maxLength": 128 },

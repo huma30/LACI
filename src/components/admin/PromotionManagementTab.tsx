@@ -952,7 +952,7 @@ export const PromotionManagementTab: React.FC<PromotionManagementTabProps> = ({
                         <p className="font-bold text-[#F5F5F7]">
                           Normal Rp {normalPrice.toLocaleString('id-ID')}
                         </p>
-                        {savingPerPair > 0 && (
+                        {detailPromo.type !== 'BUNDLE_DISCOUNT' && savingPerPair > 0 && (
                           <p className="text-[10px] text-emerald-300">
                             Hemat Rp {savingPerPair.toLocaleString('id-ID')}/pasang
                           </p>

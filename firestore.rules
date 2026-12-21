@@ -7,7 +7,7 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // --- Hardened Helpers ---
+    // --- Core Identity, Auth & Tenant Helpers ---
     function incoming() {
       return request.resource.data;
     }
@@ -32,36 +32,72 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    function isOwnerAdmin() {
-      return isVerified() && request.auth.token.email == 'huma301123@gmail.com';
+    function ownerEmail() {
+      return 'huma301123@gmail.com';
     }
 
     function adminDocPath(uid) {
       return /databases/$(database)/documents/admins/$(uid);
     }
 
-    function isActiveAdminRecord() {
+    function isOwnerEmail() {
+      return isVerified() && request.auth.token.email == ownerEmail();
+    }
+
+    function hasActiveStaffDoc() {
       return isVerified()
         && exists(adminDocPath(request.auth.uid))
         && get(adminDocPath(request.auth.uid)).data.isActive == true;
     }
 
-    function isAdmin() {
-      return isOwnerAdmin() || (
-        isActiveAdminRecord()
-        && get(adminDocPath(request.auth.uid)).data.role in ['SUPER_ADMIN', 'ADMIN', 'MANAGER']
-      );
+    function actorRole() {
+      return get(adminDocPath(request.auth.uid)).data.role;
     }
 
-    function isCashierOrAbove() {
-      return isOwnerAdmin() || isActiveAdminRecord();
+    function actorTenantId() {
+      return hasActiveStaffDoc()
+        ? get(adminDocPath(request.auth.uid)).data.get('tenantId', 'laci')
+        : 'laci';
+    }
+
+    function isOwner() {
+      return isOwnerEmail()
+        && (!exists(adminDocPath(request.auth.uid))
+          || (get(adminDocPath(request.auth.uid)).data.isActive == true
+            && get(adminDocPath(request.auth.uid)).data.role == 'SUPER_ADMIN'));
+    }
+
+    function isAdminRole() {
+      return hasActiveStaffDoc() && actorRole() == 'ADMIN';
+    }
+
+    function isManagerRole() {
+      return hasActiveStaffDoc() && actorRole() == 'MANAGER';
+    }
+
+    function isTenantMember(repoId) {
+      return isLaciRepo(repoId)
+        && (isOwner() || (hasActiveStaffDoc() && actorTenantId() == repoId));
+    }
+
+    function isAdminOrOwnerInTenant(repoId) {
+      return isTenantMember(repoId) && (isOwner() || isAdminRole());
+    }
+
+    function isManagerOrAboveInTenant(repoId) {
+      return isTenantMember(repoId) && (isOwner() || isAdminRole() || isManagerRole());
+    }
+
+    function isTargetOwner(data) {
+      return data.role == 'SUPER_ADMIN' || data.email == ownerEmail();
     }
 
     // --- Entity Validation Blueprints ---
     function isValidAdminProfile(data) {
       return data.keys().hasAll(['email', 'name', 'role', 'isActive'])
-        && data.keys().hasOnly(['uid', 'email', 'name', 'role', 'isActive', 'createdAt', 'updatedAt', 'lastLoginAt'])
+        && data.keys().hasOnly(['uid', 'tenantId', 'email', 'name', 'role', 'isActive', 'createdAt', 'updatedAt', 'lastLoginAt'])
         && (!('uid' in data) || isValidId(data.uid))
+        && (!('tenantId' in data) || isLaciRepo(data.tenantId))
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
         && data.role in ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'CASHIER']
@@ -73,19 +109,22 @@ service cloud.firestore {
 
     function isValidOrderCounter(data) {
       return data.keys().hasAll(['lastNumber', 'updatedAt'])
-        && data.keys().hasOnly(['lastNumber', 'updatedAt'])
-        && data.lastNumber is number && data.lastNumber >= 0
+        && data.keys().hasOnly(['tenantId', 'lastNumber', 'lastOrderId', 'updatedAt'])
+        && (!('tenantId' in data) || isLaciRepo(data.tenantId))
+        && (!('lastOrderId' in data) || isValidId(data.lastOrderId))
+        && data.lastNumber is number && data.lastNumber >= 1
         && data.updatedAt is string && data.updatedAt.size() <= 64;
     }
 
     function isValidStoreSettings(data) {
       return data.keys().hasOnly([
-        'id', 'storeName', 'storeTagline', 'address', 'phone', 'whatsappAdmin',
+        'id', 'tenantId', 'storeName', 'storeTagline', 'address', 'phone', 'whatsappAdmin',
         'logoUrl', 'receiptLogoUrl', 'qrisImageUrl', 'bankName', 'accountNumber', 'accountHolder',
         'receiptFooter', 'paperWidth', 'autoCutEnabled', 'isOpen',
         'isPointsEnabled', 'pointsEarnRate', 'pointsRedeemRate',
         'minPointRedemption', 'updatedAt'
       ])
+        && (!('tenantId' in data) || isLaciRepo(data.tenantId))
         && (!('storeName' in data) || (data.storeName is string && data.storeName.size() <= 100))
         && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 100000))
         && (!('receiptLogoUrl' in data) || (data.receiptLogoUrl is string && data.receiptLogoUrl.size() <= 100000))
@@ -99,11 +138,12 @@ service cloud.firestore {
     function isValidCategory(data) {
       return data.keys().hasAll(['name', 'sortOrder', 'isActive'])
         && data.keys().hasOnly([
-          'id', 'name', 'sortOrder', 'isActive',
+          'id', 'tenantId', 'name', 'sortOrder', 'isActive',
           'batchModifierEnabled', 'batchModifierGroupId',
           'batchModifierRequired', 'batchModifierMinSelection', 'batchModifierMaxSelection',
           'createdAt', 'updatedAt'
         ])
+        && (!('tenantId' in data) || isLaciRepo(data.tenantId))
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && data.sortOrder is number
         && data.isActive is bool
@@ -117,9 +157,11 @@ service cloud.firestore {
     function isValidModifierGroup(data) {
       return data.keys().hasAll(['name', 'isRequired', 'isActive', 'items'])
         && data.keys().hasOnly([
-          'id', 'name', 'selectionType', 'minSelection', 'maxSelection',
-          'isRequired', 'isActive', 'items', 'createdAt', 'updatedAt'
+          'id', 'tenantId', 'name', 'selectionType', 'minSelection', 'maxSelection',
+          'isRequired', 'isActive', 'items', 'lastStockOrderId', 'createdAt', 'updatedAt'
         ])
+        && (!('tenantId' in data) || isLaciRepo(data.tenantId))
+        && (!('lastStockOrderId' in data) || isValidId(data.lastStockOrderId))
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
         && (!('selectionType' in data) || data.selectionType in ['SINGLE', 'MULTIPLE'])
         && data.isRequired is bool
@@ -131,10 +173,14 @@ service cloud.firestore {
     function isValidProduct(data) {
       return data.keys().hasAll(['name', 'price', 'categoryId', 'isActive', 'isAvailable'])
         && data.keys().hasOnly([
-          'id', 'name', 'sku', 'description', 'price', 'categoryId', 'imageUrl',
+          'id', 'tenantId', 'name', 'sku', 'description', 'price', 'categoryId', 'imageUrl',
           'isActive', 'isAvailable', 'stockEnabled', 'stock',
-          'wholesaleTiers', 'modifierGroupIds', 'createdAt', 'updatedAt'
+          'wholesaleTiers', 'modifierGroupIds', 'lastStockOrderId', 'lastStockAuditId',
+          'createdAt', 'updatedAt'
         ])
+        && (!('tenantId' in data) || isLaciRepo(data.tenantId))
+        && (!('lastStockOrderId' in data) || isValidId(data.lastStockOrderId))
+        && (!('lastStockAuditId' in data) || isValidId(data.lastStockAuditId))
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && (!('sku' in data) || (data.sku is string && data.sku.size() <= 64))
         && (!('description' in data) || (data.description is string && data.description.size() <= 500))
@@ -231,9 +277,10 @@ service cloud.firestore {
     function isValidCustomer(data) {
       return data.keys().hasAll(['name', 'whatsapp', 'pointsBalance'])
         && data.keys().hasOnly([
-          'id', 'name', 'whatsapp', 'pointsBalance', 'totalSpent', 'visitCount',
+          'id', 'tenantId', 'name', 'whatsapp', 'pointsBalance', 'totalSpent', 'visitCount',
           'createdAt', 'updatedAt'
         ])
+        && (!('tenantId' in data) || isLaciRepo(data.tenantId))
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
         && data.whatsapp is string && data.whatsapp.size() >= 3 && data.whatsapp.size() <= 32
         && data.pointsBalance is number && data.pointsBalance >= 0;
@@ -242,13 +289,14 @@ service cloud.firestore {
     function isValidOrder(data) {
       return data.keys().hasAll(['orderNumber', 'source', 'status', 'customer', 'serviceType', 'items', 'subtotal', 'discount', 'deliveryFee', 'total', 'paymentMethod', 'amountPaid', 'change', 'createdAt'])
         && data.keys().hasOnly([
-          'id', 'orderNumber', 'source', 'status', 'customer', 'serviceType',
+          'id', 'tenantId', 'orderNumber', 'source', 'status', 'customer', 'serviceType',
           'deliveryAreaName', 'deliveryAreaId', 'items', 'subtotal', 'discount',
           'promoDiscount', 'manualDiscount', 'promotionSnapshots',
           'deliveryFee', 'total', 'paymentMethod', 'amountPaid', 'change',
-          'splitPayments', 'cashierName', 'idempotencyKey', 'notes',
+          'splitPayments', 'cashierUid', 'cashierName', 'idempotencyKey', 'notes', 'cancelReason',
           'pointsEarned', 'pointsRedeemed', 'createdAt', 'updatedAt'
         ])
+        && (!('tenantId' in data) || isLaciRepo(data.tenantId))
         && data.orderNumber is string && data.orderNumber.size() >= 3 && data.orderNumber.size() <= 40
         && data.source in ['POS', 'WEB']
         && data.status in ['PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'COMPLETED', 'CANCELLED', 'VOIDED']
@@ -273,42 +321,54 @@ service cloud.firestore {
         && data.total == data.subtotal - data.discount + data.deliveryFee
         && data.paymentMethod in ['CASH', 'QRIS', 'BANK_TRANSFER', 'MULTI']
         && data.amountPaid is number && data.amountPaid >= 0
-        && (data.paymentMethod != 'CASH' || data.amountPaid >= data.total)
+        && (data.paymentMethod != 'CASH' || (data.amountPaid >= data.total && data.change == data.amountPaid - data.total))
+        && ((data.paymentMethod != 'QRIS' && data.paymentMethod != 'BANK_TRANSFER') || (data.amountPaid == data.total && data.change == 0))
+        && (data.paymentMethod != 'MULTI' || (
+          data.splitPayments is list && data.splitPayments.size() >= 1 && data.splitPayments.size() <= 5
+          && data.amountPaid >= data.total && data.change == data.amountPaid - data.total
+        ))
         && data.change is number && data.change >= 0
         && (!('splitPayments' in data) || (
           data.splitPayments is list && data.splitPayments.size() <= 5
           && (data.splitPayments.size() == 0 || data.splitPayments[0] is map)
         ))
+        && (!('cashierUid' in data) || isValidId(data.cashierUid))
         && (!('cashierName' in data) || (data.cashierName is string && data.cashierName.size() <= 100))
         && (!('idempotencyKey' in data) || (data.idempotencyKey is string && data.idempotencyKey.size() <= 128))
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && (!('cancelReason' in data) || (data.cancelReason is string && data.cancelReason.size() <= 300))
         && data.createdAt is string && data.createdAt.size() <= 64;
     }
 
     function isValidHeldOrder(data) {
-      return data.keys().hasAll(['note', 'items', 'total', 'heldAt'])
-        && data.keys().hasOnly(['id', 'note', 'items', 'total', 'heldAt', 'heldBy'])
+      return data.keys().hasAll(['note', 'items', 'total', 'heldAt', 'createdByUid'])
+        && data.keys().hasOnly(['id', 'tenantId', 'note', 'items', 'total', 'heldAt', 'heldBy', 'createdByUid'])
+        && (!('tenantId' in data) || isLaciRepo(data.tenantId))
         && data.note is string && data.note.size() >= 1 && data.note.size() <= 120
         && data.items is list && data.items.size() >= 1 && data.items.size() <= 120
         && data.items[0] is map
         && data.total is number && data.total >= 0
         && data.heldAt is string && data.heldAt.size() <= 64
+        && isValidId(data.createdByUid)
         && (!('heldBy' in data) || (data.heldBy is string && data.heldBy.size() <= 100));
     }
 
     function isValidPointRecord(data) {
       return data.keys().hasAll(['customerId', 'createdAt'])
         && data.keys().hasOnly([
-          'id', 'customerId', 'orderId', 'type', 'pointsDelta', 'pointsUsed',
+          'id', 'tenantId', 'customerId', 'orderId', 'type', 'pointsDelta', 'pointsUsed',
           'discountValue', 'adminId', 'adminName', 'description', 'createdAt'
         ])
+        && (!('tenantId' in data) || isLaciRepo(data.tenantId))
         && isValidId(data.customerId)
         && data.createdAt is string && data.createdAt.size() <= 64;
     }
 
     function isValidAnalyticsDaily(data) {
       return data.keys().hasAll(['dateKey', 'totalRevenue', 'totalOrders'])
-        && data.keys().hasOnly(['dateKey', 'totalRevenue', 'totalOrders', 'updatedAt'])
+        && data.keys().hasOnly(['tenantId', 'dateKey', 'totalRevenue', 'totalOrders', 'lastOrderId', 'updatedAt'])
+        && (!('tenantId' in data) || isLaciRepo(data.tenantId))
+        && (!('lastOrderId' in data) || isValidId(data.lastOrderId))
         && data.dateKey is string && data.dateKey.size() <= 16
         && data.totalRevenue is number && data.totalRevenue >= 0
         && data.totalOrders is number && data.totalOrders >= 0;
@@ -316,7 +376,8 @@ service cloud.firestore {
 
     function isValidAuditLog(data) {
       return data.keys().hasAll(['action', 'entityType', 'createdAt'])
-        && data.keys().hasOnly(['id', 'action', 'entityType', 'entityId', 'actorId', 'actorName', 'details', 'createdAt'])
+        && data.keys().hasOnly(['id', 'tenantId', 'action', 'entityType', 'entityId', 'actorId', 'actorName', 'details', 'createdAt'])
+        && (!('tenantId' in data) || isLaciRepo(data.tenantId))
         && data.action is string && data.action.size() >= 1 && data.action.size() <= 64
         && data.entityType is string && data.entityType.size() >= 1 && data.entityType.size() <= 64
         && data.createdAt is string && data.createdAt.size() <= 64;
@@ -324,176 +385,355 @@ service cloud.firestore {
 
     // --- Top-Level System & RBAC Collections ---
     match /test/{docId} {
-      allow get: if isValidId(docId) && docId == 'connection';
+      allow get: if isSignedIn() && isValidId(docId) && docId == 'connection';
     }
 
     match /admins/{adminId} {
-      allow get: if isValidId(adminId) && (isAdmin() || (isVerified() && request.auth.uid == adminId));
-      allow list: if isAdmin();
+      allow get: if isValidId(adminId) && (
+        (isVerified() && request.auth.uid == adminId)
+        || (
+          isOwner() || (isAdminRole() && (resource == null || actorTenantId() == existing().get('tenantId', 'laci')))
+        )
+      );
+      allow list: if (isOwner() || isAdminRole()) && existing().tenantId == actorTenantId();
+
       allow create: if isValidId(adminId)
         && isValidAdminProfile(incoming())
-        && (isAdmin() || (isOwnerAdmin() && request.auth.uid == adminId));
+        && (
+          // Owner bootstrap: strictly email-locked + self-UID + SUPER_ADMIN
+          (
+            isOwnerEmail()
+            && request.auth.uid == adminId
+            && incoming().role == 'SUPER_ADMIN'
+            && incoming().isActive == true
+            && incoming().email == ownerEmail()
+            && (!('uid' in incoming()) || incoming().uid == adminId)
+          )
+          // Owner creating ADMIN / MANAGER / CASHIER in their tenant
+          || (
+            isOwner()
+            && incoming().role in ['ADMIN', 'MANAGER', 'CASHIER']
+            && incoming().email != ownerEmail()
+            && incoming().get('tenantId', 'laci') == 'laci'
+          )
+          // ADMIN creating MANAGER / CASHIER only (cannot create SUPER_ADMIN or ADMIN)
+          || (
+            isAdminRole()
+            && incoming().role in ['MANAGER', 'CASHIER']
+            && incoming().email != ownerEmail()
+            && incoming().get('tenantId', 'laci') == actorTenantId()
+          )
+        );
+
       allow update: if isValidId(adminId)
         && isValidAdminProfile(incoming())
         && (
-          isAdmin()
+          // Owner updating own profile: role/isActive/email/uid remain immutable
+          (
+            isOwner()
+            && request.auth.uid == adminId
+            && isTargetOwner(existing())
+            && incoming().role == 'SUPER_ADMIN'
+            && incoming().isActive == true
+            && incoming().email == existing().email
+            && (!('uid' in existing()) || incoming().uid == existing().uid)
+          )
+          // Active user self-syncing lastLoginAt / updatedAt / tenantId on login
           || (
             isVerified()
             && request.auth.uid == adminId
             && incoming().role == existing().role
             && incoming().isActive == existing().isActive
-            && incoming().diff(existing()).affectedKeys().hasOnly(['lastLoginAt', 'updatedAt'])
+            && incoming().email == existing().email
+            && (!('uid' in existing()) || incoming().uid == existing().uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastLoginAt', 'updatedAt', 'tenantId'])
+            && incoming().get('tenantId', 'laci') == existing().get('tenantId', 'laci')
+          )
+          // Owner managing non-owner staff (cannot grant SUPER_ADMIN)
+          || (
+            isOwner()
+            && adminId != request.auth.uid
+            && !isTargetOwner(existing())
+            && incoming().role in ['ADMIN', 'MANAGER', 'CASHIER']
+            && incoming().email == existing().email
+            && (!('uid' in existing()) || incoming().uid == existing().uid)
+            && incoming().get('tenantId', 'laci') == existing().get('tenantId', 'laci')
+          )
+          // ADMIN managing MANAGER / CASHIER only in same tenant
+          || (
+            isAdminRole()
+            && adminId != request.auth.uid
+            && !isTargetOwner(existing())
+            && existing().role in ['MANAGER', 'CASHIER']
+            && incoming().role in ['MANAGER', 'CASHIER']
+            && incoming().email == existing().email
+            && (!('uid' in existing()) || incoming().uid == existing().uid)
+            && existing().get('tenantId', 'laci') == actorTenantId()
+            && incoming().get('tenantId', 'laci') == actorTenantId()
           )
         );
-      allow delete: if isValidId(adminId) && isAdmin() && adminId != request.auth.uid;
+
+      allow delete: if isValidId(adminId)
+        && adminId != request.auth.uid
+        && !isTargetOwner(existing())
+        && (
+          isOwner()
+          || (
+            isAdminRole()
+            && existing().role in ['MANAGER', 'CASHIER']
+            && existing().get('tenantId', 'laci') == actorTenantId()
+          )
+        );
     }
 
     // --- LACI Repository Namespace (/repositories/laci/...) ---
     match /repositories/{repoId}/settings/{settingId} {
-      allow get: if isLaciRepo(repoId) && isValidId(settingId) && (isCashierOrAbove() || settingId in ['general', 'orderCounter']);
-      allow list: if isLaciRepo(repoId) && isAdmin();
-      allow create, update: if isLaciRepo(repoId) && isValidId(settingId) && (
-        (settingId == 'orderCounter' && isValidOrderCounter(incoming()))
-        || (settingId == 'general' && isValidStoreSettings(incoming()))
-        || (settingId != 'orderCounter' && isAdmin() && isValidStoreSettings(incoming()))
+      allow get: if isTenantMember(repoId) && isValidId(settingId) && settingId in ['general', 'orderCounter'];
+      allow list: if isAdminOrOwnerInTenant(repoId);
+      allow create: if isValidId(settingId) && (
+        (
+          settingId == 'orderCounter'
+          && isTenantMember(repoId)
+          && isValidOrderCounter(incoming())
+          && (!('lastOrderId' in incoming()) || existsAfter(/databases/$(database)/documents/repositories/$(repoId)/orders/$(incoming().lastOrderId)))
+        )
+        || (settingId == 'general' && isAdminOrOwnerInTenant(repoId) && isValidStoreSettings(incoming()))
+      );
+      allow update: if isValidId(settingId) && (
+        (
+          settingId == 'orderCounter'
+          && isTenantMember(repoId)
+          && isValidOrderCounter(incoming())
+          && incoming().lastNumber == existing().lastNumber + 1
+          && (!('lastOrderId' in incoming()) || existsAfter(/databases/$(database)/documents/repositories/$(repoId)/orders/$(incoming().lastOrderId)))
+        )
+        || (settingId == 'general' && isAdminOrOwnerInTenant(repoId) && isValidStoreSettings(incoming()))
       );
       allow delete: if false;
     }
 
     match /repositories/{repoId}/categories/{categoryId} {
-      allow get: if isLaciRepo(repoId) && isValidId(categoryId);
-      allow list: if isLaciRepo(repoId);
-      allow create, update: if isLaciRepo(repoId) && isValidId(categoryId) && isValidCategory(incoming());
-      allow delete: if isLaciRepo(repoId) && isValidId(categoryId);
+      allow get: if isTenantMember(repoId) && isValidId(categoryId);
+      allow list: if isTenantMember(repoId);
+      allow create, update: if isAdminOrOwnerInTenant(repoId) && isValidId(categoryId) && isValidCategory(incoming());
+      allow delete: if isAdminOrOwnerInTenant(repoId) && isValidId(categoryId);
     }
 
     match /repositories/{repoId}/modifierGroups/{groupId} {
-      allow get: if isLaciRepo(repoId) && isValidId(groupId);
-      allow list: if isLaciRepo(repoId);
-      allow create, update: if isLaciRepo(repoId) && isValidId(groupId) && isValidModifierGroup(incoming());
-      allow delete: if isLaciRepo(repoId) && isValidId(groupId);
+      allow get: if isTenantMember(repoId) && isValidId(groupId);
+      allow list: if isTenantMember(repoId);
+      allow create: if isAdminOrOwnerInTenant(repoId) && isValidId(groupId) && isValidModifierGroup(incoming());
+      allow update: if isValidId(groupId) && isValidModifierGroup(incoming()) && (
+        isAdminOrOwnerInTenant(repoId)
+        || (
+          isTenantMember(repoId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'lastStockOrderId', 'updatedAt'])
+          && incoming().items.size() == existing().items.size()
+          && isValidId(incoming().lastStockOrderId)
+          && existsAfter(/databases/$(database)/documents/repositories/$(repoId)/orders/$(incoming().lastStockOrderId))
+        )
+      );
+      allow delete: if isAdminOrOwnerInTenant(repoId) && isValidId(groupId);
     }
 
     match /repositories/{repoId}/products/{productId} {
-      allow get: if isLaciRepo(repoId) && isValidId(productId);
-      allow list: if isLaciRepo(repoId);
-      allow create, update: if isLaciRepo(repoId) && isValidId(productId) && isValidProduct(incoming());
-      allow delete: if isLaciRepo(repoId) && isValidId(productId);
+      allow get: if isTenantMember(repoId) && isValidId(productId);
+      allow list: if isTenantMember(repoId);
+      allow create: if isAdminOrOwnerInTenant(repoId) && isValidId(productId) && isValidProduct(incoming());
+      allow update: if isValidId(productId) && isValidProduct(incoming()) && (
+        isAdminOrOwnerInTenant(repoId)
+        || (
+          isManagerOrAboveInTenant(repoId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['tenantId', 'stockEnabled', 'stock', 'isAvailable', 'lastStockAuditId', 'updatedAt'])
+          && isValidId(incoming().lastStockAuditId)
+          && existsAfter(/databases/$(database)/documents/repositories/$(repoId)/auditLogs/$(incoming().lastStockAuditId))
+        )
+        || (
+          isTenantMember(repoId)
+          && existing().stockEnabled == true
+          && incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'isAvailable', 'lastStockOrderId', 'updatedAt'])
+          && isValidId(incoming().lastStockOrderId)
+          && existsAfter(/databases/$(database)/documents/repositories/$(repoId)/orders/$(incoming().lastStockOrderId))
+          && incoming().stock >= 0
+          && incoming().stock <= existing().stock
+        )
+      );
+      allow delete: if isAdminOrOwnerInTenant(repoId) && isValidId(productId);
     }
 
     match /repositories/{repoId}/product_names/{nameKey} {
-      allow get: if isLaciRepo(repoId) && isValidId(nameKey) && isCashierOrAbove();
-      allow list: if isLaciRepo(repoId) && isAdmin();
-      allow create, update, delete: if isLaciRepo(repoId) && isValidId(nameKey) && isAdmin();
+      allow get: if isTenantMember(repoId) && isValidId(nameKey);
+      allow list: if isAdminOrOwnerInTenant(repoId);
+      allow create, update, delete: if isAdminOrOwnerInTenant(repoId) && isValidId(nameKey);
     }
 
     match /repositories/{repoId}/product_skus/{skuKey} {
-      allow get: if isLaciRepo(repoId) && isValidId(skuKey) && isCashierOrAbove();
-      allow list: if isLaciRepo(repoId) && isAdmin();
-      allow create, update, delete: if isLaciRepo(repoId) && isValidId(skuKey) && isAdmin();
+      allow get: if isTenantMember(repoId) && isValidId(skuKey);
+      allow list: if isAdminOrOwnerInTenant(repoId);
+      allow create, update, delete: if isAdminOrOwnerInTenant(repoId) && isValidId(skuKey);
     }
 
     match /repositories/{repoId}/promos/{promoId} {
-      allow get: if isLaciRepo(repoId) && isValidId(promoId);
-      allow list: if isLaciRepo(repoId);
-      allow create, update: if isLaciRepo(repoId) && isValidId(promoId) && isValidPromo(incoming());
-      allow delete: if isLaciRepo(repoId) && isValidId(promoId);
+      allow get: if isTenantMember(repoId) && isValidId(promoId);
+      allow list: if isTenantMember(repoId);
+      allow create, update: if isManagerOrAboveInTenant(repoId) && isValidId(promoId) && isValidPromo(incoming());
+      allow delete: if isAdminOrOwnerInTenant(repoId) && isValidId(promoId);
     }
 
     match /repositories/{repoId}/promotionSnapshots/{snapshotId} {
-      allow get: if isLaciRepo(repoId) && isValidId(snapshotId);
-      allow list: if isLaciRepo(repoId);
-      allow create: if isLaciRepo(repoId) && isValidId(snapshotId) && isValidPromotionSnapshot(incoming());
+      allow get: if isTenantMember(repoId) && isValidId(snapshotId);
+      allow list: if isTenantMember(repoId);
+      allow create: if isTenantMember(repoId)
+        && isValidId(snapshotId)
+        && isValidPromotionSnapshot(incoming())
+        && existsAfter(/databases/$(database)/documents/repositories/$(repoId)/orders/$(incoming().transactionId));
       allow update, delete: if false;
     }
 
     match /repositories/{repoId}/deliveryAreas/{areaId} {
-      allow get: if isLaciRepo(repoId) && isValidId(areaId);
-      allow list: if isLaciRepo(repoId);
-      allow create, update, delete: if isLaciRepo(repoId) && isValidId(areaId) && isAdmin();
+      allow get: if isTenantMember(repoId) && isValidId(areaId);
+      allow list: if isTenantMember(repoId);
+      allow create, update, delete: if isAdminOrOwnerInTenant(repoId) && isValidId(areaId);
     }
 
     match /repositories/{repoId}/banners/{bannerId} {
-      allow get: if isLaciRepo(repoId) && isValidId(bannerId);
-      allow list: if isLaciRepo(repoId);
-      allow create, update, delete: if isLaciRepo(repoId) && isValidId(bannerId) && isAdmin();
+      allow get: if isTenantMember(repoId) && isValidId(bannerId);
+      allow list: if isTenantMember(repoId);
+      allow create, update, delete: if isAdminOrOwnerInTenant(repoId) && isValidId(bannerId);
     }
 
     match /repositories/{repoId}/platformLinks/{linkId} {
-      allow get: if isLaciRepo(repoId) && isValidId(linkId);
-      allow list: if isLaciRepo(repoId);
-      allow create, update, delete: if isLaciRepo(repoId) && isValidId(linkId) && isAdmin();
+      allow get: if isTenantMember(repoId) && isValidId(linkId);
+      allow list: if isTenantMember(repoId);
+      allow create, update, delete: if isAdminOrOwnerInTenant(repoId) && isValidId(linkId);
     }
 
     match /repositories/{repoId}/rewards/{rewardId} {
-      allow get: if isLaciRepo(repoId) && isValidId(rewardId);
-      allow list: if isLaciRepo(repoId);
-      allow create, update, delete: if isLaciRepo(repoId) && isValidId(rewardId) && isAdmin();
+      allow get: if isTenantMember(repoId) && isValidId(rewardId);
+      allow list: if isTenantMember(repoId);
+      allow create, update, delete: if isAdminOrOwnerInTenant(repoId) && isValidId(rewardId);
     }
 
     match /repositories/{repoId}/customers/{customerId} {
-      allow get: if isLaciRepo(repoId) && isValidId(customerId) && isCashierOrAbove();
-      allow list: if isLaciRepo(repoId) && isCashierOrAbove();
-      allow create: if isLaciRepo(repoId) && isValidId(customerId) && isCashierOrAbove() && isValidCustomer(incoming());
-      allow update: if isLaciRepo(repoId) && isValidId(customerId) && isCashierOrAbove() && isValidCustomer(incoming()) && (
-        isAdmin()
+      allow get: if isTenantMember(repoId) && isValidId(customerId);
+      // CASHIER may only lookup specific customers with small limit; MANAGER+ may list customers
+      allow list: if isManagerOrAboveInTenant(repoId)
+        || (isTenantMember(repoId) && request.query.limit <= 5);
+      allow create: if isTenantMember(repoId) && isValidId(customerId) && isValidCustomer(incoming());
+      allow update: if isTenantMember(repoId) && isValidId(customerId) && isValidCustomer(incoming()) && (
+        isAdminOrOwnerInTenant(repoId)
         || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'pointsBalance', 'totalSpent', 'visitCount', 'updatedAt'])
       );
-      allow delete: if isLaciRepo(repoId) && isValidId(customerId) && isAdmin();
+      allow delete: if isAdminOrOwnerInTenant(repoId) && isValidId(customerId);
     }
 
     match /repositories/{repoId}/pointLedger/{txId} {
-      allow get: if isLaciRepo(repoId) && isValidId(txId) && isCashierOrAbove();
-      allow list: if isLaciRepo(repoId) && (isAdmin() || (isCashierOrAbove() && resource.data.adminId == request.auth.uid));
-      allow create: if isLaciRepo(repoId) && isValidId(txId) && isCashierOrAbove() && isValidPointRecord(incoming());
+      allow get: if isTenantMember(repoId) && isValidId(txId);
+      allow list: if isManagerOrAboveInTenant(repoId)
+        || (isTenantMember(repoId) && existing().adminId == request.auth.uid);
+      allow create: if isTenantMember(repoId)
+        && isValidId(txId)
+        && isValidPointRecord(incoming())
+        && incoming().adminId == request.auth.uid;
       allow update, delete: if false;
     }
 
     match /repositories/{repoId}/pointRedemptions/{redeemId} {
-      allow get: if isLaciRepo(repoId) && isValidId(redeemId) && isCashierOrAbove();
-      allow list: if isLaciRepo(repoId) && (isAdmin() || (isCashierOrAbove() && resource.data.adminId == request.auth.uid));
-      allow create: if isLaciRepo(repoId) && isValidId(redeemId) && isCashierOrAbove() && isValidPointRecord(incoming());
+      allow get: if isTenantMember(repoId) && isValidId(redeemId);
+      allow list: if isManagerOrAboveInTenant(repoId)
+        || (isTenantMember(repoId) && existing().adminId == request.auth.uid);
+      allow create: if isTenantMember(repoId)
+        && isValidId(redeemId)
+        && isValidPointRecord(incoming())
+        && incoming().adminId == request.auth.uid;
       allow update, delete: if false;
     }
 
     match /repositories/{repoId}/orders/{orderId} {
-      allow get: if isLaciRepo(repoId) && isValidId(orderId) && (isCashierOrAbove() || resource.data.source == 'POS');
-      allow list: if isLaciRepo(repoId);
-      allow create: if isLaciRepo(repoId) && isValidId(orderId) && isValidOrder(incoming()) && (
-        isCashierOrAbove()
-        || (
-          incoming().source == 'POS'
-          && (!('whatsapp' in incoming().customer) || incoming().customer.whatsapp == '-')
-        )
-      );
-      allow update: if isLaciRepo(repoId) && isValidId(orderId) && isValidOrder(incoming()) && (
-        isAdmin()
-        || (
-          !(existing().status in ['CANCELLED', 'VOIDED'])
-          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-        )
-      );
+      allow get: if isTenantMember(repoId) && isValidId(orderId);
+      allow list: if isTenantMember(repoId);
+      allow create: if isTenantMember(repoId)
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && (
+          (incoming().source == 'POS'
+            && incoming().status == 'COMPLETED'
+            && (!('cashierUid' in incoming()) || incoming().cashierUid == request.auth.uid))
+          || (incoming().source == 'WEB' && incoming().status == 'PENDING')
+        );
+      allow update: if isTenantMember(repoId)
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && !(existing().status in ['CANCELLED', 'VOIDED'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelReason', 'updatedAt'])
+        && (
+          (
+            isAdminOrOwnerInTenant(repoId)
+            && incoming().status in ['CANCELLED', 'VOIDED']
+            && (existing().status != 'COMPLETED' || incoming().status == 'VOIDED')
+            && incoming().cancelReason is string
+            && incoming().cancelReason.size() >= 3
+            && incoming().cancelReason.size() <= 300
+          )
+          || (
+            isManagerOrAboveInTenant(repoId)
+            && !(existing().status in ['COMPLETED', 'CANCELLED', 'VOIDED'])
+            && incoming().status in ['CONFIRMED', 'PREPARING', 'READY', 'COMPLETED']
+            && !('cancelReason' in incoming().diff(existing()).affectedKeys())
+          )
+        );
       allow delete: if false;
     }
 
     match /repositories/{repoId}/heldOrders/{holdId} {
-      allow get: if isLaciRepo(repoId) && isValidId(holdId);
-      allow list: if isLaciRepo(repoId);
-      allow create, update: if isLaciRepo(repoId) && isValidId(holdId) && isValidHeldOrder(incoming());
-      allow delete: if isLaciRepo(repoId) && isValidId(holdId);
+      allow get: if isValidId(holdId) && (
+        isManagerOrAboveInTenant(repoId)
+        || (isTenantMember(repoId) && existing().createdByUid == request.auth.uid)
+      );
+      allow list: if isManagerOrAboveInTenant(repoId)
+        || (isTenantMember(repoId) && existing().createdByUid == request.auth.uid);
+      allow create: if isTenantMember(repoId)
+        && isValidId(holdId)
+        && isValidHeldOrder(incoming())
+        && incoming().createdByUid == request.auth.uid;
+      allow update: if isValidId(holdId)
+        && isValidHeldOrder(incoming())
+        && (
+          isManagerOrAboveInTenant(repoId)
+          || (
+            isTenantMember(repoId)
+            && existing().createdByUid == request.auth.uid
+            && incoming().createdByUid == request.auth.uid
+          )
+        );
+      allow delete: if isValidId(holdId) && (
+        isManagerOrAboveInTenant(repoId)
+        || (isTenantMember(repoId) && existing().createdByUid == request.auth.uid)
+      );
     }
 
     match /repositories/{repoId}/analyticsDaily/{dateKey} {
-      allow get: if isLaciRepo(repoId) && isValidId(dateKey);
-      allow list: if isLaciRepo(repoId);
-      allow create, update: if isLaciRepo(repoId) && isValidId(dateKey) && isValidAnalyticsDaily(incoming());
+      allow get, list: if isManagerOrAboveInTenant(repoId);
+      allow create: if isTenantMember(repoId)
+        && isValidId(dateKey)
+        && isValidAnalyticsDaily(incoming())
+        && (!('lastOrderId' in incoming()) || existsAfter(/databases/$(database)/documents/repositories/$(repoId)/orders/$(incoming().lastOrderId)));
+      allow update: if isTenantMember(repoId)
+        && isValidId(dateKey)
+        && isValidAnalyticsDaily(incoming())
+        && incoming().totalRevenue >= existing().totalRevenue
+        && incoming().totalOrders == existing().totalOrders + 1
+        && (!('lastOrderId' in incoming()) || existsAfter(/databases/$(database)/documents/repositories/$(repoId)/orders/$(incoming().lastOrderId)));
       allow delete: if false;
     }
 
     match /repositories/{repoId}/auditLogs/{logId} {
-      allow get: if isLaciRepo(repoId) && isValidId(logId) && isAdmin();
-      allow list: if isLaciRepo(repoId) && isAdmin();
-      allow create: if isLaciRepo(repoId) && isValidId(logId) && isCashierOrAbove() && isValidAuditLog(incoming());
+      allow get: if isAdminOrOwnerInTenant(repoId) && isValidId(logId);
+      allow list: if isAdminOrOwnerInTenant(repoId);
+      allow create: if isTenantMember(repoId)
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && (!('actorId' in incoming()) || incoming().actorId == request.auth.uid);
       allow update, delete: if false;
     }
   }

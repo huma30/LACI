@@ -11,14 +11,16 @@ import {
   canManageStaffMember,
   canManageStoreSettings,
   canSeedCatalog,
+  canTransitionOrderStatus,
   getAllowedAdminTabs,
   getAllowedOrderStatusOptionsForRole,
   getAssignableStaffRoles,
-  isDevFreeAccessEnabled,
   isOwnerUser,
   mapFirebaseAuthErrorMessage,
   OWNER_EMAIL,
+  requiresCancellationReason,
   resolveTenantId,
+  sanitizeOrderIdempotencyDocId,
   shouldInitializeFirestoreData,
   validatePasswordCredentials,
 } from './authHelpers';
@@ -56,14 +58,6 @@ const cashierProfile: AdminUser = {
   isActive: true,
 };
 
-test('isDevFreeAccessEnabled only allows free access in DEV unless disabled', () => {
-  assert.equal(isDevFreeAccessEnabled({ DEV: true }), true);
-  assert.equal(isDevFreeAccessEnabled({ DEV: true, VITE_DEV_FREE_ACCESS: 'true' }), true);
-  assert.equal(isDevFreeAccessEnabled({ DEV: true, VITE_DEV_FREE_ACCESS: 'false' }), false);
-  assert.equal(isDevFreeAccessEnabled({ DEV: false }), false);
-  assert.equal(isDevFreeAccessEnabled({ DEV: false, VITE_DEV_FREE_ACCESS: 'true' }), false);
-});
-
 test('resolveTenantId falls back to laci and trims non-empty tenant ids', () => {
   assert.equal(resolveTenantId(undefined), 'laci');
   assert.equal(resolveTenantId(''), 'laci');
@@ -72,48 +66,56 @@ test('resolveTenantId falls back to laci and trims non-empty tenant ids', () => 
   assert.equal(resolveTenantId('cabang-2'), 'cabang-2');
 });
 
-test('role access to Admin Panel and tabs strictly isolates CASHIER and MANAGER', () => {
-  assert.equal(canAccessAdminPanel(ownerProfile, false), true);
-  assert.equal(canAccessAdminPanel(adminProfile, false), true);
-  assert.equal(canAccessAdminPanel(managerProfile, false), true);
-  assert.equal(canAccessAdminPanel(cashierProfile, false), false);
-  assert.equal(canAccessAdminPanel({ ...adminProfile, isActive: false }, false), false);
-  assert.equal(canAccessAdminPanel(null, false), false);
-  assert.equal(canAccessAdminPanel(null, true), true);
+test('role access to Admin Panel and tabs strictly isolates CASHIER, MANAGER, and unauthenticated users', () => {
+  assert.equal(canAccessAdminPanel(ownerProfile), true);
+  assert.equal(canAccessAdminPanel(adminProfile), true);
+  assert.equal(canAccessAdminPanel(managerProfile), true);
+  assert.equal(canAccessAdminPanel(cashierProfile), false);
+  assert.equal(canAccessAdminPanel({ ...adminProfile, isActive: false }), false);
+  assert.equal(canAccessAdminPanel(null), false);
 
-  assert.deepEqual(getAllowedAdminTabs(cashierProfile, false), []);
-  assert.deepEqual(getAllowedAdminTabs(managerProfile, false), [
+  assert.deepEqual(getAllowedAdminTabs(null), []);
+  assert.deepEqual(getAllowedAdminTabs(cashierProfile), []);
+  assert.deepEqual(getAllowedAdminTabs(managerProfile), [
     'OVERVIEW',
     'ORDERS',
     'PRODUCTS',
     'CATEGORIES',
     'PROMOS',
   ]);
-  assert.equal(getAllowedAdminTabs(adminProfile, false).includes('STAFF'), true);
-  assert.equal(getAllowedAdminTabs(ownerProfile, false).includes('SETTINGS'), true);
+  assert.equal(getAllowedAdminTabs(adminProfile).includes('STAFF'), true);
+  assert.equal(getAllowedAdminTabs(ownerProfile).includes('SETTINGS'), true);
 });
 
-test('operational permissions isolate MANAGER from settings, deletes, and voiding', () => {
-  assert.equal(canManageStoreSettings(managerProfile, false), false);
-  assert.equal(canManageCatalogMaster(managerProfile, false), false);
-  assert.equal(canAdjustOperationalStock(managerProfile, false), true);
-  assert.equal(canEditPromos(managerProfile, false), true);
-  assert.equal(canDeletePromos(managerProfile, false), false);
-  assert.equal(canCancelOrVoidOrder(managerProfile, false), false);
+test('operational permissions isolate unauthenticated users and MANAGER from settings, deletes, and voiding', () => {
+  assert.equal(canManageStoreSettings(null), false);
+  assert.equal(canManageCatalogMaster(null), false);
+  assert.equal(canAdjustOperationalStock(null), false);
+  assert.equal(canEditPromos(null), false);
+  assert.equal(canDeletePromos(null), false);
+  assert.equal(canCancelOrVoidOrder(null), false);
+  assert.equal(canSeedCatalog(null), false);
+
+  assert.equal(canManageStoreSettings(managerProfile), false);
+  assert.equal(canManageCatalogMaster(managerProfile), false);
+  assert.equal(canAdjustOperationalStock(managerProfile), true);
+  assert.equal(canEditPromos(managerProfile), true);
+  assert.equal(canDeletePromos(managerProfile), false);
+  assert.equal(canCancelOrVoidOrder(managerProfile), false);
   assert.equal(
-    getAllowedOrderStatusOptionsForRole(managerProfile, false).includes('CANCELLED'),
+    getAllowedOrderStatusOptionsForRole(managerProfile).includes('CANCELLED'),
     false
   );
 
-  assert.equal(canManageStoreSettings(adminProfile, false), true);
-  assert.equal(canManageCatalogMaster(adminProfile, false), true);
-  assert.equal(canCancelOrVoidOrder(adminProfile, false), true);
+  assert.equal(canManageStoreSettings(adminProfile), true);
+  assert.equal(canManageCatalogMaster(adminProfile), true);
+  assert.equal(canCancelOrVoidOrder(adminProfile), true);
   assert.equal(
-    getAllowedOrderStatusOptionsForRole(ownerProfile, false).includes('CANCELLED'),
+    getAllowedOrderStatusOptionsForRole(ownerProfile).includes('CANCELLED'),
     true
   );
-  assert.equal(canSeedCatalog(cashierProfile, false), false);
-  assert.equal(canSeedCatalog(adminProfile, false), true);
+  assert.equal(canSeedCatalog(cashierProfile), false);
+  assert.equal(canSeedCatalog(adminProfile), true);
 });
 
 test('OWNER cannot be modified, deactivated, or deleted by ADMIN or MANAGER', () => {
@@ -186,3 +188,53 @@ test('mapFirebaseAuthErrorMessage returns friendly Indonesian guidance', () => {
     'Email ini sudah terdaftar. Silakan masuk menggunakan password Anda.'
   );
 });
+
+test('order status state machine enforces forward flow, admin-only cancel/void with reason, and terminal locks', () => {
+  assert.equal(getAllowedOrderStatusOptionsForRole(ownerProfile).includes('VOIDED'), true);
+  assert.equal(getAllowedOrderStatusOptionsForRole(managerProfile).includes('VOIDED'), false);
+  assert.equal(requiresCancellationReason('CANCELLED'), true);
+  assert.equal(requiresCancellationReason('VOIDED'), true);
+  assert.equal(requiresCancellationReason('COMPLETED'), false);
+
+  // Forward operational progression allowed for MANAGER and ADMIN
+  assert.equal(canTransitionOrderStatus(managerProfile, 'PENDING', 'CONFIRMED').allowed, true);
+  assert.equal(canTransitionOrderStatus(managerProfile, 'PREPARING', 'COMPLETED').allowed, true);
+
+  // Backward transition blocked
+  assert.equal(canTransitionOrderStatus(adminProfile, 'COMPLETED', 'PENDING').allowed, false);
+  assert.equal(canTransitionOrderStatus(managerProfile, 'READY', 'CONFIRMED').allowed, false);
+
+  // Terminal states cannot be reopened even by OWNER
+  assert.equal(canTransitionOrderStatus(ownerProfile, 'CANCELLED', 'CONFIRMED').allowed, false);
+  assert.equal(canTransitionOrderStatus(ownerProfile, 'VOIDED', 'COMPLETED').allowed, false);
+
+  // MANAGER cannot cancel or void
+  assert.equal(
+    canTransitionOrderStatus(managerProfile, 'PENDING', 'CANCELLED', 'Salah input').allowed,
+    false
+  );
+  assert.equal(
+    canTransitionOrderStatus(managerProfile, 'COMPLETED', 'VOIDED', 'Salah bayar').allowed,
+    false
+  );
+
+  // ADMIN/OWNER must provide >= 3 char reason for CANCELLED or VOIDED
+  assert.equal(canTransitionOrderStatus(adminProfile, 'PENDING', 'CANCELLED', '').allowed, false);
+  assert.equal(
+    canTransitionOrderStatus(adminProfile, 'PENDING', 'CANCELLED', 'Pelanggan batal').allowed,
+    true
+  );
+  assert.equal(canTransitionOrderStatus(ownerProfile, 'COMPLETED', 'VOIDED', 'ab').allowed, false);
+  assert.equal(
+    canTransitionOrderStatus(ownerProfile, 'COMPLETED', 'VOIDED', 'Double input kasir').allowed,
+    true
+  );
+});
+
+test('sanitizeOrderIdempotencyDocId accepts safe deterministic keys and rejects unsafe strings', () => {
+  assert.equal(sanitizeOrderIdempotencyDocId('pos_1730000000_ab12cd'), 'pos_1730000000_ab12cd');
+  assert.equal(sanitizeOrderIdempotencyDocId('short'), null);
+  assert.equal(sanitizeOrderIdempotencyDocId('../bad/path'), null);
+  assert.equal(sanitizeOrderIdempotencyDocId(undefined), null);
+});
+

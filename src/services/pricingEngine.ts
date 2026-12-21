@@ -74,8 +74,8 @@ export class PricingEngine {
     const tenantId = options?.tenantId || DEFAULT_TENANT_ID;
     const now = options?.now || new Date();
     const sorted = [...promos].sort((a, b) => {
-      const pA = Number(a.priority) || 10;
-      const pB = Number(b.priority) || 10;
+      const pA = Number.isFinite(Number(a.priority)) ? Number(a.priority) : 10;
+      const pB = Number.isFinite(Number(b.priority)) ? Number(b.priority) : 10;
       return pA - pB || a.id.localeCompare(b.id);
     });
 

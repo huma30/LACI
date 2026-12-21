@@ -7,7 +7,6 @@ import {
   DocumentReference,
   getDoc,
   getDocs,
-  increment,
   limit,
   onSnapshot,
   orderBy,
@@ -36,9 +35,14 @@ import {
   Product,
   Promo,
   PromotionTransactionSnapshot,
+  Role,
   StoreSettings,
 } from '../types';
-import { isDevFreeAccessEnabled, resolveTenantId } from '../utils/authHelpers';
+import {
+  canTransitionOrderStatus,
+  resolveTenantId,
+  sanitizeOrderIdempotencyDocId,
+} from '../utils/authHelpers';
 import { OperationType, handleFirestoreError, reportFirestoreError } from './errorService';
 import { auth, db } from './firebase';
 import {
@@ -46,7 +50,6 @@ import {
   FIREBASE_REPOSITORY_PATH,
   getRepositoryCollectionPath,
   RepoCollectionName,
-  sanitizeFreeAccessOrderCustomer,
   stripUndefinedDeep,
 } from './firebaseRepo';
 
@@ -80,12 +83,14 @@ export const FirestoreService = {
 
         batch.set(repoDoc('settings', 'general'), {
           ...DEFAULT_STORE_SETTINGS,
+          tenantId: FIREBASE_REPOSITORY_ID,
           updatedAt: now,
         });
 
         for (const cat of SEED_CATEGORIES) {
           batch.set(repoDoc('categories', cat.id), {
             ...cat,
+            tenantId: FIREBASE_REPOSITORY_ID,
             createdAt: now,
             updatedAt: now,
           });
@@ -94,6 +99,7 @@ export const FirestoreService = {
         for (const grp of SEED_MODIFIER_GROUPS) {
           batch.set(repoDoc('modifierGroups', grp.id), {
             ...grp,
+            tenantId: FIREBASE_REPOSITORY_ID,
             createdAt: now,
             updatedAt: now,
           });
@@ -102,6 +108,7 @@ export const FirestoreService = {
         for (const prod of SEED_PRODUCTS) {
           batch.set(repoDoc('products', prod.id), {
             ...prod,
+            tenantId: FIREBASE_REPOSITORY_ID,
             createdAt: now,
             updatedAt: now,
           });
@@ -110,6 +117,7 @@ export const FirestoreService = {
         for (const promo of SEED_PROMOS) {
           batch.set(repoDoc('promos', promo.id), {
             ...promo,
+            tenantId: FIREBASE_REPOSITORY_ID,
             createdAt: now,
             updatedAt: now,
           });
@@ -161,9 +169,6 @@ export const FirestoreService = {
       },
       (error) => {
         reportFirestoreError(error, OperationType.LIST, getRepositoryCollectionPath('categories'));
-        if (isDevFreeAccessEnabled() && !auth.currentUser) {
-          callback(SEED_CATEGORIES);
-        }
       }
     );
   },
@@ -178,9 +183,6 @@ export const FirestoreService = {
       },
       (error) => {
         reportFirestoreError(error, OperationType.LIST, getRepositoryCollectionPath('modifierGroups'));
-        if (isDevFreeAccessEnabled() && !auth.currentUser) {
-          callback(SEED_MODIFIER_GROUPS);
-        }
       }
     );
   },
@@ -195,9 +197,6 @@ export const FirestoreService = {
       },
       (error) => {
         reportFirestoreError(error, OperationType.LIST, getRepositoryCollectionPath('products'));
-        if (isDevFreeAccessEnabled() && !auth.currentUser) {
-          callback(SEED_PRODUCTS);
-        }
       }
     );
   },
@@ -216,9 +215,6 @@ export const FirestoreService = {
       },
       (error) => {
         reportFirestoreError(error, OperationType.LIST, getRepositoryCollectionPath('promos'));
-        if (isDevFreeAccessEnabled() && !auth.currentUser) {
-          callback(SEED_PROMOS);
-        }
       }
     );
   },
@@ -268,12 +264,25 @@ export const FirestoreService = {
     }
   },
 
-  subscribeHeldOrders(callback: (orders: HeldOrder[]) => void): () => void {
-    const q = query(repoCollection('heldOrders'), orderBy('heldAt', 'desc'), limit(50));
+  subscribeHeldOrders(
+    callback: (orders: HeldOrder[]) => void,
+    options?: { uid?: string; role?: Role; tenantId?: string }
+  ): () => void {
+    const isCashierOnly = options?.role === 'CASHIER' && Boolean(options?.uid);
+    const q = isCashierOnly
+      ? query(
+          repoCollection('heldOrders'),
+          where('createdByUid', '==', options!.uid!),
+          limit(50)
+        )
+      : query(repoCollection('heldOrders'), orderBy('heldAt', 'desc'), limit(50));
+
     return onSnapshot(
       q,
       (snap) => {
-        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as HeldOrder));
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() } as HeldOrder))
+          .sort((a, b) => (b.heldAt || '').localeCompare(a.heldAt || ''));
         callback(list);
       },
       (error) => {
@@ -297,8 +306,15 @@ export const FirestoreService = {
   },
 
   async holdOrder(payload: Omit<HeldOrder, 'id' | 'heldAt'>): Promise<HeldOrder> {
+    if (!isFirebaseSessionActive()) {
+      throw new Error('Sesi autentikasi staf diperlukan untuk menahan pesanan.');
+    }
     const heldAt = new Date().toISOString();
-    const cleanPayload = stripUndefinedDeep(payload);
+    const cleanPayload = stripUndefinedDeep({
+      ...payload,
+      tenantId: resolveTenantId(payload.tenantId),
+      createdByUid: payload.createdByUid || auth.currentUser?.uid,
+    });
     try {
       const docRef = await addDoc(repoCollection('heldOrders'), {
         ...cleanPayload,
@@ -387,24 +403,34 @@ export const FirestoreService = {
   async createOrder(
     orderInput: Omit<Order, 'id' | 'orderNumber' | 'createdAt'>
   ): Promise<Order> {
+    if (!isFirebaseSessionActive()) {
+      throw new Error('Sesi autentikasi staf diperlukan untuk memproses transaksi.');
+    }
+
     const now = new Date().toISOString();
-    const orderDocRef = doc(repoCollection('orders'));
+    const deterministicOrderId = sanitizeOrderIdempotencyDocId(orderInput.idempotencyKey);
+    const orderDocRef = deterministicOrderId
+      ? repoDoc('orders', deterministicOrderId)
+      : doc(repoCollection('orders'));
     const counterRef = repoDoc('settings', 'orderCounter');
     const dateKey = now.slice(0, 10);
     const analyticsRef = repoDoc('analyticsDaily', dateKey);
 
-    const sanitizedOrderInput: Omit<Order, 'id' | 'orderNumber' | 'createdAt'> =
-      isFirebaseSessionActive()
-        ? orderInput
-        : {
-            ...orderInput,
-            source: 'POS',
-            customer: sanitizeFreeAccessOrderCustomer(orderInput.customer),
-          };
+    const sanitizedOrderInput = orderInput;
+    const activeTenantId = resolveTenantId(sanitizedOrderInput.tenantId);
 
     try {
       const created = await runTransaction(db, async (tx) => {
-        const counterSnap = await tx.get(counterRef);
+        const [existingOrderSnap, counterSnap, analyticsSnap] = await Promise.all([
+          tx.get(orderDocRef),
+          tx.get(counterRef),
+          tx.get(analyticsRef),
+        ]);
+
+        if (existingOrderSnap.exists()) {
+          return existingOrderSnap.data() as Order;
+        }
+
         const lastNumber = counterSnap.exists()
           ? Number(counterSnap.data().lastNumber) || 0
           : 0;
@@ -454,55 +480,97 @@ export const FirestoreService = {
           }))
         );
 
-        // Apply product stock updates
+        // Strictly validate product availability & stock BEFORE any writes
+        const productUpdates: Array<{ ref: DocumentReference; nextStock: number }> = [];
         for (const { pid, snap } of prodSnapshots) {
-          if (!snap.exists()) continue;
+          if (!snap.exists()) {
+            throw new Error(`Produk (${pid}) tidak ditemukan di katalog.`);
+          }
           const pData = snap.data() as Product;
+          if (pData.isActive === false || pData.isAvailable === false) {
+            throw new Error(`Produk "${pData.name}" sedang tidak tersedia.`);
+          }
           if (pData.stockEnabled === true) {
             const currentStock = Math.max(0, Math.floor(Number(pData.stock) || 0));
-            const nextStock = Math.max(0, currentStock - (productDeductions[pid] || 0));
-            tx.update(snap.ref, {
-              stock: nextStock,
-              isAvailable: nextStock > 0,
-              updatedAt: now,
-            });
+            const needed = Math.max(0, Math.floor(productDeductions[pid] || 0));
+            if (needed > currentStock) {
+              throw new Error(
+                `Stok "${pData.name}" tidak mencukupi (tersisa ${currentStock} pcs, dibutuhkan ${needed} pcs).`
+              );
+            }
+            productUpdates.push({ ref: snap.ref, nextStock: currentStock - needed });
           }
         }
 
-        // Apply modifier option stock updates
+        // Strictly validate modifier availability & stock BEFORE any writes
+        const groupUpdates: Array<{ ref: DocumentReference; items: ModifierGroup['items'] }> = [];
         for (const { gid, snap } of groupSnapshots) {
           if (!snap.exists()) continue;
           const gData = snap.data() as ModifierGroup;
           let changed = false;
           const updatedItems = (gData.items || []).map((modItem) => {
             const used = modDeductions[`${gid}:${modItem.id}`] || 0;
-            if (used > 0 && modItem.stockEnabled === true) {
-              changed = true;
-              const curr = Math.max(0, Math.floor(Number(modItem.stock) || 0));
-              const next = Math.max(0, curr - used);
-              return {
-                ...modItem,
-                stock: next,
-                isAvailable: next > 0,
-                status: next > 0 ? 'AVAILABLE' : 'SOLD_OUT',
-              };
+            if (used > 0) {
+              if (modItem.isAvailable === false || modItem.status === 'SOLD_OUT') {
+                throw new Error(`Opsi "${modItem.name}" sedang habis.`);
+              }
+              if (modItem.stockEnabled === true) {
+                const curr = Math.max(0, Math.floor(Number(modItem.stock) || 0));
+                if (used > curr) {
+                  throw new Error(
+                    `Stok opsi "${modItem.name}" tidak mencukupi (tersisa ${curr}, dibutuhkan ${used}).`
+                  );
+                }
+                changed = true;
+                const next = curr - used;
+                return {
+                  ...modItem,
+                  stock: next,
+                  isAvailable: next > 0,
+                  status: (next > 0 ? 'AVAILABLE' : 'SOLD_OUT') as 'AVAILABLE' | 'SOLD_OUT',
+                };
+              }
             }
             return modItem;
           });
           if (changed) {
-            tx.update(snap.ref, { items: updatedItems, updatedAt: now });
+            groupUpdates.push({ ref: snap.ref, items: updatedItems });
           }
+        }
+
+        for (const upd of productUpdates) {
+          tx.update(upd.ref, {
+            stock: upd.nextStock,
+            isAvailable: upd.nextStock > 0,
+            lastStockOrderId: orderDocRef.id,
+            updatedAt: now,
+          });
+        }
+
+        for (const gUpd of groupUpdates) {
+          tx.update(gUpd.ref, {
+            items: gUpd.items,
+            lastStockOrderId: orderDocRef.id,
+            updatedAt: now,
+          });
         }
 
         const finalOrder: Order = stripUndefinedDeep({
           id: orderDocRef.id,
           orderNumber,
           ...sanitizedOrderInput,
+          tenantId: activeTenantId,
+          cashierUid: sanitizedOrderInput.cashierUid || auth.currentUser?.uid,
           createdAt: now,
           updatedAt: now,
         });
 
-        tx.set(counterRef, { lastNumber: nextNumber, updatedAt: now });
+        tx.set(counterRef, {
+          tenantId: activeTenantId,
+          lastNumber: nextNumber,
+          lastOrderId: orderDocRef.id,
+          updatedAt: now,
+        });
         tx.set(orderDocRef, finalOrder);
 
         // Persist immutable PromotionTransactionSnapshot records inside same atomic transaction
@@ -521,23 +589,43 @@ export const FirestoreService = {
               id: snapId,
               transactionId: orderDocRef.id,
               promotionId: safePromoId,
-              tenantId: resolveTenantId(snapItem.tenantId),
+              tenantId: resolveTenantId(snapItem.tenantId || activeTenantId),
               createdAt: now,
             });
             tx.set(repoDoc('promotionSnapshots', snapId), snapDoc);
           }
         }
 
-        tx.set(
-          analyticsRef,
-          {
-            dateKey,
-            totalRevenue: increment(sanitizedOrderInput.total),
-            totalOrders: increment(1),
-            updatedAt: now,
-          },
-          { merge: true }
-        );
+        const prevRevenue = analyticsSnap.exists()
+          ? Math.max(0, Number(analyticsSnap.data().totalRevenue) || 0)
+          : 0;
+        const prevOrders = analyticsSnap.exists()
+          ? Math.max(0, Number(analyticsSnap.data().totalOrders) || 0)
+          : 0;
+
+        tx.set(analyticsRef, {
+          tenantId: activeTenantId,
+          dateKey,
+          totalRevenue: prevRevenue + Math.max(0, Math.round(Number(sanitizedOrderInput.total) || 0)),
+          totalOrders: prevOrders + 1,
+          lastOrderId: orderDocRef.id,
+          updatedAt: now,
+        });
+
+        if (Number(sanitizedOrderInput.manualDiscount) > 0) {
+          const auditRef = repoDoc('auditLogs', `disc_${orderDocRef.id}`.slice(0, 128));
+          tx.set(auditRef, {
+            id: auditRef.id,
+            tenantId: activeTenantId,
+            action: 'MANUAL_DISCOUNT_APPLIED',
+            entityType: 'orders',
+            entityId: orderDocRef.id,
+            actorId: auth.currentUser?.uid || 'unknown',
+            actorName: sanitizedOrderInput.cashierName || 'Kasir',
+            details: `Diskon manual Rp ${Math.round(Number(sanitizedOrderInput.manualDiscount)).toLocaleString('id-ID')} pada ${orderNumber}`,
+            createdAt: now,
+          });
+        }
 
         return finalOrder;
       });
@@ -559,35 +647,58 @@ export const FirestoreService = {
     adminId: string;
     adminName: string;
     orderId: string;
+    tenantId?: string;
   }): Promise<void> {
-    if (!isFirebaseSessionActive()) return;
+    if (!isFirebaseSessionActive()) {
+      throw new Error('Sesi autentikasi staf diperlukan untuk penukaran poin.');
+    }
+    const pts = Math.floor(Number(params.pointsToRedeem) || 0);
+    if (pts <= 0) {
+      throw new Error('Jumlah poin yang ditukar harus lebih dari 0.');
+    }
+    const safeOrderId = sanitizeOrderIdempotencyDocId(params.orderId) || params.orderId.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const redeemId = `redeem_${safeOrderId}`.slice(0, 128);
     const now = new Date().toISOString();
+
     try {
       await runTransaction(db, async (tx) => {
         const custRef = repoDoc('customers', params.customerId);
-        const custSnap = await tx.get(custRef);
-        if (!custSnap.exists()) return;
-        const currPoints = Number(custSnap.data().pointsBalance) || 0;
-        const nextPoints = Math.max(0, currPoints - params.pointsToRedeem);
+        const redeemRef = repoDoc('pointRedemptions', redeemId);
+        const [custSnap, redeemSnap] = await Promise.all([
+          tx.get(custRef),
+          tx.get(redeemRef),
+        ]);
+
+        if (redeemSnap.exists()) {
+          throw new Error('Penukaran poin untuk transaksi ini sudah pernah dicatat.');
+        }
+        if (!custSnap.exists()) {
+          throw new Error('Data pelanggan tidak ditemukan.');
+        }
+        const currPoints = Math.max(0, Math.floor(Number(custSnap.data().pointsBalance) || 0));
+        if (currPoints < pts) {
+          throw new Error(`Saldo poin pelanggan (${currPoints}) tidak mencukupi untuk menukar ${pts} poin.`);
+        }
+        const nextPoints = currPoints - pts;
         tx.update(custRef, { pointsBalance: nextPoints, updatedAt: now });
 
-        const redeemRef = doc(repoCollection('pointRedemptions'));
         tx.set(redeemRef, {
           id: redeemRef.id,
+          tenantId: resolveTenantId(params.tenantId),
           customerId: params.customerId,
           orderId: params.orderId,
           type: 'REDEEM',
-          pointsUsed: params.pointsToRedeem,
-          pointsDelta: -params.pointsToRedeem,
-          discountValue: params.discountValue,
+          pointsUsed: pts,
+          pointsDelta: -pts,
+          discountValue: Math.max(0, Math.round(Number(params.discountValue) || 0)),
           adminId: params.adminId,
           adminName: params.adminName,
-          description: `Penukaran ${params.pointsToRedeem} poin di kasir`,
+          description: `Penukaran ${pts} poin di kasir`,
           createdAt: now,
         });
       });
     } catch (error) {
-      reportFirestoreError(
+      handleFirestoreError(
         error,
         OperationType.WRITE,
         getRepositoryCollectionPath('pointRedemptions')
@@ -602,6 +713,7 @@ export const FirestoreService = {
       if (!snap.exists()) {
         await setDoc(ref, {
           ...DEFAULT_STORE_SETTINGS,
+          tenantId: FIREBASE_REPOSITORY_ID,
           updatedAt: new Date().toISOString(),
         });
       }
@@ -619,6 +731,7 @@ export const FirestoreService = {
     const clean = stripUndefinedDeep({
       ...settings,
       id: 'general',
+      tenantId: resolveTenantId(settings.tenantId),
       updatedAt: now,
     });
     try {
@@ -638,6 +751,7 @@ export const FirestoreService = {
     const clean = stripUndefinedDeep({
       ...category,
       id,
+      tenantId: resolveTenantId(category.tenantId),
       createdAt: category.createdAt || now,
       updatedAt: now,
     });
@@ -673,6 +787,7 @@ export const FirestoreService = {
     const clean = stripUndefinedDeep({
       ...group,
       id,
+      tenantId: resolveTenantId(group.tenantId),
       createdAt: group.createdAt || now,
       updatedAt: now,
     });
@@ -706,6 +821,7 @@ export const FirestoreService = {
     const clean = stripUndefinedDeep({
       ...product,
       id,
+      tenantId: resolveTenantId(product.tenantId),
       createdAt: product.createdAt || now,
       updatedAt: now,
     });
@@ -749,6 +865,7 @@ export const FirestoreService = {
           const clean = stripUndefinedDeep({
             ...prod,
             id: docRef.id,
+            tenantId: resolveTenantId(prod.tenantId),
             createdAt: prod.createdAt || now,
             updatedAt: now,
           });
@@ -803,10 +920,110 @@ export const FirestoreService = {
     }
   },
 
-  async updateOrderStatus(orderId: string, status: Order['status']): Promise<void> {
+  async adjustProductStockWithAudit(params: {
+    product: Product;
+    nextStock?: number;
+    nextAvailable?: boolean;
+    stockEnabled?: boolean;
+    actor: AdminUser | null;
+    reason?: string;
+  }): Promise<void> {
     const now = new Date().toISOString();
+    const batch = writeBatch(db);
+    const prodRef = repoDoc('products', params.product.id);
+    const logRef = doc(repoCollection('auditLogs'));
+    const updateFields: Record<string, unknown> = {
+      tenantId: resolveTenantId(params.actor?.tenantId ?? params.product.tenantId),
+      lastStockAuditId: logRef.id,
+      updatedAt: now,
+    };
+    if (params.stockEnabled !== undefined) {
+      updateFields.stockEnabled = params.stockEnabled;
+    }
+    if (params.nextStock !== undefined) {
+      updateFields.stock = Math.max(0, Math.floor(params.nextStock));
+    }
+    if (params.nextAvailable !== undefined) {
+      updateFields.isAvailable = params.nextAvailable;
+    }
+    batch.set(prodRef, updateFields, { merge: true });
+
+    batch.set(logRef, {
+      id: logRef.id,
+      tenantId: resolveTenantId(params.actor?.tenantId),
+      action: 'STOCK_ADJUSTED',
+      entityType: 'products',
+      entityId: params.product.id,
+      actorId: params.actor?.id || auth.currentUser?.uid || 'unknown',
+      actorName: params.actor?.name || 'Staf',
+      details:
+        params.reason ||
+        `Penyesuaian stok "${params.product.name}" (stok=${params.nextStock ?? params.product.stock ?? '-'}, tersedia=${String(params.nextAvailable ?? params.product.isAvailable)})`,
+      createdAt: now,
+    });
+
     try {
-      await setDoc(repoDoc('orders', orderId), { status, updatedAt: now }, { merge: true });
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `${getRepositoryCollectionPath('products')}/${params.product.id}`
+      );
+    }
+  },
+
+  async updateOrderStatus(
+    orderId: string,
+    status: Order['status'],
+    options?: {
+      fromStatus?: Order['status'];
+      reason?: string;
+      actor?: AdminUser | null;
+      orderNumber?: string;
+    }
+  ): Promise<void> {
+    if (options?.actor && options?.fromStatus) {
+      const check = canTransitionOrderStatus(
+        options.actor,
+        options.fromStatus,
+        status,
+        options.reason
+      );
+      if (!check.allowed) {
+        throw new Error(check.reason || 'Transisi status pesanan tidak diizinkan.');
+      }
+    }
+
+    const now = new Date().toISOString();
+    const cleanReason = options?.reason?.trim();
+    const batch = writeBatch(db);
+    const orderUpdate: Record<string, unknown> = { status, updatedAt: now };
+    if ((status === 'CANCELLED' || status === 'VOIDED') && cleanReason) {
+      orderUpdate.cancelReason = cleanReason;
+    }
+    batch.set(repoDoc('orders', orderId), orderUpdate, { merge: true });
+
+    const logRef = doc(repoCollection('auditLogs'));
+    batch.set(logRef, {
+      id: logRef.id,
+      tenantId: resolveTenantId(options?.actor?.tenantId),
+      action:
+        status === 'CANCELLED'
+          ? 'ORDER_CANCELLED'
+          : status === 'VOIDED'
+          ? 'ORDER_VOIDED'
+          : 'ORDER_STATUS_UPDATED',
+      entityType: 'orders',
+      entityId: orderId,
+      actorId: options?.actor?.id || auth.currentUser?.uid || 'unknown',
+      actorName: options?.actor?.name || 'Staf',
+      details: `${options?.orderNumber || orderId}: ${options?.fromStatus || '?'} -> ${status}${cleanReason ? ` (Alasan: ${cleanReason})` : ''}`,
+      createdAt: now,
+    });
+
+    try {
+      await batch.commit();
     } catch (error) {
       handleFirestoreError(
         error,
@@ -839,20 +1056,28 @@ export const FirestoreService = {
 
   subscribeStaffUsers(
     callback: (staff: AdminUser[]) => void,
-    onError?: (err: unknown) => void
+    onError?: (err: unknown) => void,
+    tenantId?: string
   ): () => void {
-    const q = query(collection(db, 'admins'), limit(100));
+    const expectedTenant = resolveTenantId(tenantId);
+    const q = query(
+      collection(db, 'admins'),
+      where('tenantId', '==', expectedTenant),
+      limit(100)
+    );
     return onSnapshot(
       q,
       (snap) => {
-        const list = snap.docs.map((d) => {
-          const data = d.data() as Omit<AdminUser, 'id'>;
-          return {
-            ...data,
-            id: d.id,
-            tenantId: resolveTenantId(data.tenantId),
-          } as AdminUser;
-        });
+        const list = snap.docs
+          .map((d) => {
+            const data = d.data() as Omit<AdminUser, 'id'>;
+            return {
+              ...data,
+              id: d.id,
+              tenantId: resolveTenantId(data.tenantId),
+            } as AdminUser;
+          })
+          .filter((u) => resolveTenantId(u.tenantId) === expectedTenant);
         callback(list);
       },
       (error) => {

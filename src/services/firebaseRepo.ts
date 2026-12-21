@@ -12,27 +12,11 @@ export type RepoCollectionName =
   | 'orders'
   | 'customers'
   | 'analyticsDaily'
-  | 'pointRedemptions';
+  | 'pointRedemptions'
+  | 'auditLogs';
 
 export function getRepositoryCollectionPath(name: RepoCollectionName): string {
   return `${FIREBASE_REPOSITORY_PATH}/${name}`;
-}
-
-export function sanitizeFreeAccessOrderCustomer(customer?: {
-  name?: string;
-  whatsapp?: string;
-  address?: string;
-}): { name: string; whatsapp: string; address?: string } {
-  const cleanName = (customer?.name || 'Pelanggan Kasir').trim().slice(0, 100);
-  const cleanAddress = customer?.address?.trim().slice(0, 300);
-  const result: { name: string; whatsapp: string; address?: string } = {
-    name: cleanName || 'Pelanggan Kasir',
-    whatsapp: '-',
-  };
-  if (cleanAddress) {
-    result.address = cleanAddress;
-  }
-  return result;
 }
 
 export function stripUndefinedDeep<T>(value: T): T {

@@ -31,6 +31,7 @@ export interface ModifierItem {
 
 export interface ModifierGroup {
   id: string;
+  tenantId?: string;
   name: string;
   selectionType?: 'SINGLE' | 'MULTIPLE';
   minSelection: number;
@@ -38,12 +39,14 @@ export interface ModifierGroup {
   isRequired: boolean;
   isActive: boolean;
   items: ModifierItem[];
+  lastStockOrderId?: string;
   createdAt?: string;
   updatedAt?: string;
 }
 
 export interface Category {
   id: string;
+  tenantId?: string;
   name: string;
   sortOrder: number;
   isActive: boolean;
@@ -58,6 +61,7 @@ export interface Category {
 
 export interface Product {
   id: string;
+  tenantId?: string;
   name: string;
   sku?: string;
   description: string;
@@ -70,6 +74,8 @@ export interface Product {
   stock?: number;
   wholesaleTiers?: WholesaleTier[];
   modifierGroupIds?: string[];
+  lastStockOrderId?: string;
+  lastStockAuditId?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -213,6 +219,7 @@ export interface Banner {
 
 export interface Customer {
   id: string;
+  tenantId?: string;
   name: string;
   whatsapp: string;
   pointsBalance: number;
@@ -234,6 +241,7 @@ export interface Reward {
 
 export interface PointRedemption {
   id: string;
+  tenantId?: string;
   customerId: string;
   orderId?: string;
   type?: 'EARN' | 'REDEEM';
@@ -258,6 +266,7 @@ export interface SplitPayment {
 
 export interface Order {
   id: string;
+  tenantId?: string;
   orderNumber: string;
   source: OrderSource;
   status: OrderStatus;
@@ -282,9 +291,11 @@ export interface Order {
   amountPaid: number;
   change: number;
   splitPayments?: SplitPayment[];
+  cashierUid?: string;
   cashierName?: string;
   idempotencyKey?: string;
   notes?: string;
+  cancelReason?: string;
   pointsEarned?: number;
   pointsRedeemed?: number;
   createdAt: string;
@@ -293,15 +304,18 @@ export interface Order {
 
 export interface HeldOrder {
   id: string;
+  tenantId?: string;
   note: string;
   items: CartItem[];
   total: number;
   heldAt: string;
   heldBy?: string;
+  createdByUid?: string;
 }
 
 export interface StoreSettings {
   id: string;
+  tenantId?: string;
   storeName: string;
   storeTagline: string;
   address: string;
@@ -333,14 +347,17 @@ export interface PlatformLink {
 }
 
 export interface AnalyticsDaily {
+  tenantId?: string;
   dateKey: string;
   totalRevenue: number;
   totalOrders: number;
+  lastOrderId?: string;
   updatedAt?: string;
 }
 
 export interface AuditLog {
   id: string;
+  tenantId?: string;
   action: string;
   entityType: string;
   entityId?: string;

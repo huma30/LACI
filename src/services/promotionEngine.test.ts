@@ -447,3 +447,64 @@ test('Legacy category Mix & Match (minTotalQuantity >= 3) & wholesale tier inter
   assert.equal(withWholesale.total, 10000);
 });
 
+test('Unmet high-priority promo NEVER claims or blocks lower-priority eligible promo', () => {
+  const unmetHighPromo: Promo = {
+    ...sharedPromo,
+    id: 'promo-high-min4',
+    name: 'Minimal 4 pcs Rp1.100',
+    type: 'MIX_MATCH',
+    minTotalQuantity: 4,
+    promoPricePerItem: 1100,
+    priority: 1,
+  };
+  const fallbackLowPromo: Promo = {
+    ...sharedPromo,
+    id: 'promo-low-pair',
+    name: 'Pair Rp1.500',
+    type: 'PAIR_PRICING',
+    promoPricePerItem: 1500,
+    priority: 10,
+  };
+
+  // Cart has 2 pcs -> high priority (min 4) is NOT met, so low priority (min 2) must apply cleanly
+  const res = evaluateCartPromotions([makeCartItem(prodA, 2)], [unmetHighPromo, fallbackLowPromo]);
+  assert.equal(res.totalDiscount, 1000);
+  assert.deepEqual(res.appliedPromoNames, ['Pair Rp1.500']);
+  assert.equal(res.snapshots.length, 1);
+  assert.equal(res.snapshots[0].promoQuantity, 2);
+});
+
+test('Unpaired residual units cascade to lower-priority promo without double discounting', () => {
+  const priority1Ind: Promo = {
+    ...individualPromo,
+    id: 'p1-ind',
+    name: 'Individual Rp1.300',
+    promoPricePerItem: 1300,
+    priority: 1,
+    eligibleProductIds: ['prod-a', 'prod-b'],
+  };
+  const priority2Shared: Promo = {
+    ...sharedPromo,
+    id: 'p2-shared',
+    name: 'Shared Sisa Rp1.500',
+    promoPricePerItem: 1500,
+    priority: 5,
+    eligibleProductIds: ['prod-a', 'prod-b'],
+  };
+
+  // A(3) + B(1) @ Rp2.000 = Rp8.000
+  // P1 (Individual) pairs 2x A -> 2 * (2000 - 1300) = 1400 discount; leaves A(1) + B(1) unclaimed!
+  // P2 (Shared) pairs residual A(1) + B(1) -> 2 * (2000 - 1500) = 1000 discount!
+  // Total discount = 2400, Total = 5600, no unit discounted twice.
+  const totals = PricingEngine.calculateCartTotals(
+    [makeCartItem(prodA, 3), makeCartItem(prodB, 1)],
+    [priority1Ind, priority2Shared]
+  );
+  assert.equal(totals.subtotal, 8000);
+  assert.equal(totals.promoDiscount, 2400);
+  assert.equal(totals.total, 5600);
+  assert.equal(totals.promotionSnapshots.length, 2);
+  assert.deepEqual(totals.appliedPromoNames, ['Individual Rp1.300', 'Shared Sisa Rp1.500']);
+});
+
+

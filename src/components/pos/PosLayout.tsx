@@ -63,11 +63,11 @@ export const PosLayout: React.FC<PosLayoutProps> = ({
   onFloatingBottomOffsetChange,
 }) => {
   const {
+    currentUser,
     adminProfile,
     tenantId,
     isAuthReady,
     isFirestoreAuthorized,
-    isFreeAccess,
     signOut,
   } = useAuth();
   const activeTenantId = resolveTenantId(tenantId);
@@ -114,7 +114,7 @@ export const PosLayout: React.FC<PosLayoutProps> = ({
       return;
     }
 
-    if (canSeedCatalog(adminProfile, isFreeAccess)) {
+    if (canSeedCatalog(adminProfile)) {
       void FirestoreService.initializeSeedDataIfEmpty();
     }
 
@@ -124,11 +124,22 @@ export const PosLayout: React.FC<PosLayoutProps> = ({
       FirestoreService.subscribeModifierGroups(setModifierGroups),
       FirestoreService.subscribeProducts(setProducts),
       FirestoreService.subscribePromos(setPromos),
-      FirestoreService.subscribeHeldOrders(setHeldOrders),
+      FirestoreService.subscribeHeldOrders(setHeldOrders, {
+        uid: currentUser?.uid,
+        role: adminProfile?.role,
+        tenantId: activeTenantId,
+      }),
       FirestoreService.subscribeOrders(setOrders),
     ];
     return () => unsubs.forEach((u) => u());
-  }, [isAuthReady, isFirestoreAuthorized, isFreeAccess, adminProfile?.role, adminProfile?.isActive]);
+  }, [
+    isAuthReady,
+    isFirestoreAuthorized,
+    currentUser?.uid,
+    adminProfile?.role,
+    adminProfile?.isActive,
+    activeTenantId,
+  ]);
 
   const pendingWebOrders = useMemo(
     () => orders.filter((o) => o.source === 'WEB' && o.status === 'PENDING'),
@@ -381,10 +392,12 @@ export const PosLayout: React.FC<PosLayoutProps> = ({
     if (cartItems.length === 0) return;
     const note = holdNoteInput.trim() || `Pesanan Tertunda #${heldOrders.length + 1}`;
     await FirestoreService.holdOrder({
+      tenantId: activeTenantId,
       note,
       items: cartItems,
       total: totals.total,
       heldBy: adminProfile?.name || 'Kasir LACI',
+      createdByUid: currentUser?.uid,
     });
     setCartItems([]);
     setManualDiscount(0);
@@ -766,7 +779,7 @@ export const PosLayout: React.FC<PosLayoutProps> = ({
               </h1>
               <p className="text-[11px] text-[#9A9AA6] truncate">
                 {adminProfile?.name || 'Kasir'}
-                {!isFreeAccess && adminProfile?.role
+                {adminProfile?.role
                   ? ` · ${getRoleDisplayLabel(adminProfile.role)}`
                   : ''}
               </p>
@@ -1214,6 +1227,7 @@ export const PosLayout: React.FC<PosLayoutProps> = ({
         mixMatchDiscount={totals.mixMatchDiscount}
         manualDiscount={totals.manualDiscount}
         total={totals.total}
+        cashierUid={currentUser?.uid}
         cashierName={adminProfile?.name || 'Kasir LACI'}
         tenantId={activeTenantId}
         settings={settings}

@@ -35,6 +35,7 @@ try {
 export const db = dbInstance;
 
 export async function testFirestoreConnection(): Promise<void> {
+  if (!auth.currentUser) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -43,7 +44,5 @@ export async function testFirestoreConnection(): Promise<void> {
     }
   }
 }
-
-void testFirestoreConnection();
 
 export default app;

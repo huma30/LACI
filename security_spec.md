@@ -1,28 +1,37 @@
-# LACI POS Kasir — Security Specification & Threat Model
+# LACI POS Kasir — Security Specification & Threat Model (Zero-Trust Production Spec)
 
 ## 1. Data Invariants
-1. **Default Deny**: Every unmatched Firestore path is denied (`allow read, write: if false`).
-2. **Repository Scoping (`repositories/laci/...`)**: All LACI POS business collections live under `/repositories/{repoId}/...` where `repoId == 'laci'`. Any other `repoId` is rejected, and `Promo.tenantId` / `PromotionTransactionSnapshot.tenantId` must match `'laci'`.
-3. **Temporary Free Access Mode + Hardened Staff RBAC**:
-   - During temporary Free Access, unauthenticated POS terminals may read catalog/settings and record validated `source == 'POS'` orders (with sanitized `customer.whatsapp == '-'`), stock deductions (`stock`/`isAvailable`/`items`), `heldOrders`, `orderCounter`, `promotionSnapshots`, and `analyticsDaily` strictly within `/repositories/laci/...` subject to full entity schema/size/number bounds.
-   - **Verified Staff RBAC (`admins/{uid}` + `OWNER_EMAIL`)**: Only verified Firebase Auth users (`email_verified == true`) listed as `isActive == true` in `/admins/{uid}` or matching `huma301123@gmail.com` may read or mutate staff profiles (`/admins`), customer PII (`/repositories/laci/customers`), point ledgers, audit logs, `WEB` order PII (`get`), or `WEB`/terminal order overrides.
+1. **Default Deny & Zero Free Access**: Every unmatched Firestore path is denied (`allow read, write: if false`). Unauthenticated users have zero read/write access across all operational and administrative collections (`/admins`, `/repositories/{repoId}/...`, `/test/connection`).
+2. **Verified Staff Session & Tenant Isolation (`repositories/laci/...`)**:
+   - Every caller must hold a verified Firebase Auth session (`request.auth != null && request.auth.token.email_verified == true`) linked to an active staff record in `/admins/{uid}` (`isActive == true`, `tenantId == 'laci'`) or the locked Owner identity (`huma301123@gmail.com`).
+   - All LACI POS business collections live under `/repositories/{repoId}/...` where `repoId == 'laci'`. Cross-tenant `repoId` or mismatched `tenantId` is denied.
+3. **Strict 4-Role Access Matrix**:
+   - **OWNER (`SUPER_ADMIN`)**: Locked to `huma301123@gmail.com`. Full control within tenant `'laci'`; cannot be edited, deactivated, deleted, or impersonated by any other role. No other account can receive `SUPER_ADMIN`.
+   - **ADMIN**: Manages catalog master, settings, order cancel/void (with reason), and `MANAGER`/`CASHIER` staff accounts; cannot modify `OWNER` or other `ADMIN` accounts, and cannot assign `ADMIN` or `SUPER_ADMIN`.
+   - **MANAGER**: Operational access (`OVERVIEW`, `ORDERS` forward status transitions, `PRODUCTS` operational stock/availability adjustment only, `CATEGORIES` read, `PROMOS` create/update without delete, tenant `heldOrders`, `analyticsDaily` read).
+   - **CASHIER**: POS checkout and operational lookup only (`orders` create `POS` `COMPLETED`, stock decrement on active `stockEnabled` items, `orderCounter` `+1`, `promotionSnapshots` create, `analyticsDaily` `+1`, own `heldOrders` scoped by `createdByUid == uid`, limited customer lookup `limit <= 5`, and `auditLogs` append). Cannot access Admin Panel, cannot create/update/delete promos, cannot cancel/void orders, and cannot dump customer lists.
 4. **Immutable Logs & Snapshots**: `pointLedger`, `pointRedemptions`, `promotionSnapshots`, and `auditLogs` are append-only (`update` and `delete` denied).
-5. **Strict Input Bounds, Array Type Guards & Path Validation**: All document IDs must pass `isValidId(id)` (`^[a-zA-Z0-9_\-]+$`, max 128 chars), every string/list validates type and max size, and array element types (`string` / `map`) are guarded.
-6. **Arithmetic Integrity & Terminal Status Locks**:
-   - **Promos**: `discountType` must be `'PERCENTAGE' | 'FIXED_AMOUNT'`; percentage discount capped at `0..100`; `minTotalQuantity >= 2` when specified.
-   - **Promotion Snapshots**: `discountAmount <= normalPriceSnapshot`, `finalAmount + discountAmount == normalPriceSnapshot`, `promoQuantity + normalQuantity >= 1`.
-   - **Orders**: `discount <= subtotal`, `total == subtotal - discount + deliveryFee`, `promoDiscount + manualDiscount == discount` (when present), `amountPaid >= total` for `CASH`, and non-admin updates cannot mutate orders already in `'CANCELLED'` or `'VOIDED'` terminal state (nor alter immutable `createdAt`, `orderNumber`, `subtotal`, `discount`, `total`, `items`, `source`).
+5. **Order State Machine & Terminal Locks**:
+   - Forward progression only: `PENDING -> CONFIRMED -> PREPARING -> READY -> COMPLETED`.
+   - `CANCELLED` and `VOIDED` are terminal (`!(existing().status in ['CANCELLED', 'VOIDED'])` cannot be reopened even by Owner/Admin).
+   - `COMPLETED` orders cannot revert backwards and can only transition to `VOIDED` by `OWNER` or `ADMIN` with a mandatory `cancelReason` (3–300 chars).
+   - Operational updates cannot mutate `subtotal`, `discount`, `total`, `items`, `orderNumber`, `source`, or `createdAt`.
+6. **Atomic Checkout & Arithmetic Integrity**:
+   - `orderCounter.lastNumber == existing().lastNumber + 1` linked via `existsAfter` to `orders/{lastOrderId}`.
+   - `promotionSnapshots` verified via `existsAfter` to `orders/{transactionId}` and `finalAmount + discountAmount == normalPriceSnapshot`.
+   - `orders`: `discount <= subtotal`, `total == subtotal - discount + deliveryFee`, `promoDiscount + manualDiscount == discount`, `amountPaid >= total` for `CASH`.
+   - `analyticsDaily`: `totalOrders == existing().totalOrders + 1`, `totalRevenue >= existing().totalRevenue`, linked via `existsAfter` to `orders/{lastOrderId}`.
 
-## 2. Dirty Dozen Adversarial Payloads (Must All Return PERMISSION_DENIED)
-1. **Cross-Repository Access**: `LIST /repositories/other_store/products` where `repoId != 'laci'`.
-2. **Unauthenticated Customer PII Scrape**: `LIST /repositories/laci/customers` with `auth == null`.
-3. **Unverified Email Admin Spoof**: `GET /admins/owner` with `auth.token.email == 'huma301123@gmail.com'` and `auth.token.email_verified == false`.
-4. **Cashier Self-Promotion**: `UPDATE /admins/{cashierUid}` changing `role` from `'CASHIER'` to `'SUPER_ADMIN'` by a Cashier.
-5. **Oversized Document ID Poisoning**: `CREATE /repositories/laci/orders/<200-char-string>` or special characters `../admin`.
-6. **Unbounded String / Denial-of-Wallet Payload**: `CREATE /repositories/laci/products/{id}` with 20,000-char `description`.
-7. **Order Math / Total Manipulation**: `CREATE /repositories/laci/orders/{id}` with `total: -50000` or `discount > subtotal` or `total != subtotal - discount + deliveryFee` or `CASH` `amountPaid < total`.
-8. **Shadow Field Injection on Held Order**: `CREATE /repositories/laci/heldOrders/{id}` adding unauthorized `isFree: true` beyond allowed keys.
-9. **Customer PII Injection / Web Order Read**: `CREATE /repositories/laci/orders/{id}` unauthenticated with raw `customer.whatsapp: '08123456789'`, or unauthenticated `GET /repositories/laci/orders/{webOrderId}` where `source == 'WEB'`.
-10. **Ledger, Snapshot & Audit Tampering**: `UPDATE /repositories/laci/promotionSnapshots/{id}` or `UPDATE /repositories/laci/pointLedger/{id}` or `DELETE /repositories/laci/auditLogs/{id}`.
-11. **Terminal Order Mutation & Cross-Tenant Promo**: Non-admin `UPDATE /repositories/laci/orders/{voidedOrderId}` from `'VOIDED'` back to `'COMPLETED'`, or `CREATE /repositories/laci/promos/{id}` with `tenantId: 'other_store'` or `discountType: 'PERCENTAGE', discountValue: 150`.
-12. **Snapshot Arithmetic Tampering / Deleting Order**: `CREATE /repositories/laci/promotionSnapshots/{id}` with `finalAmount + discountAmount != normalPriceSnapshot` or `DELETE /repositories/laci/orders/{id}`.
+## 2. Adversarial Scenarios (Must All Return PERMISSION_DENIED)
+1. **Unauthenticated Access**: Any `GET` / `LIST` / `CREATE` / `UPDATE` / `DELETE` across `products`, `orders`, `customers`, `heldOrders`, `settings`, `promos`, `admins` with `auth == null`.
+2. **Cross-Repository / Cross-Tenant Access**: `LIST /repositories/other_store/products` or staff doc with `tenantId: 'other_store'`.
+3. **Unverified Email Admin Spoof**: `GET /admins/{uid}` with `auth.token.email == 'huma301123@gmail.com'` and `auth.token.email_verified == false`.
+4. **OWNER Modification / Privilege Escalation**: `ADMIN` attempting to `UPDATE` or `DELETE` Owner doc, or grant `SUPER_ADMIN` / `ADMIN` role to another user, or `CASHIER` self-promoting `role`.
+5. **Cashier Promo / Catalog Tampering**: `CASHIER` creating/updating `promos`, or `MANAGER` deleting `promos` or modifying `products.price`.
+6. **Cross-Cashier Held Orders Access**: `CASHIER A` reading, recalling, or deleting `heldOrders` created by `CASHIER B` (`createdByUid != auth.uid`).
+7. **Cashier Mass Customer PII Scrape**: `CASHIER` running `LIST /repositories/laci/customers` with `limit > 5` or no limit.
+8. **Order Math / Payment Tampering**: `CREATE /repositories/laci/orders/{id}` with `discount > subtotal`, `total != subtotal - discount + deliveryFee`, or `CASH` `amountPaid < total`.
+9. **Terminal Order Reopening / Missing Cancel Reason**: Attempting to reopen a `VOIDED` or `CANCELLED` order, or cancelling/voiding without `cancelReason` (min 3 chars), or `MANAGER` trying to cancel/void an order.
+10. **Stock Inflation / Unlinked Snapshot & Analytics Manipulation**: `CASHIER` increasing `products.stock`, updating/deleting `promotionSnapshots` / `pointRedemptions` / `auditLogs`, or writing `analyticsDaily` without a valid `existsAfter` order.
+11. **Oversized Document ID / Field Injection**: Document IDs failing `^[a-zA-Z0-9_\-]+$` or >128 chars, or unauthorized shadow keys on any entity.
+12. **Point Redemption Double Spend / Negative Balance**: Attempting to update `pointRedemptions/{redeemId}` or write negative `pointsBalance`.

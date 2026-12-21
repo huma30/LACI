@@ -10,7 +10,6 @@ import {
   FileSpreadsheet,
   FolderTree,
   Loader2,
-  LogIn,
   LogOut,
   MapPin,
   Package,
@@ -64,11 +63,14 @@ import {
   canManageStaffMember,
   canManageStoreSettings,
   canSeedCatalog,
+  canTransitionOrderStatus,
   getAllowedAdminTabs,
   getAllowedOrderStatusOptionsForRole,
   getAssignableStaffRoles,
   getRoleDisplayLabel,
   isOwnerUser,
+  ORDER_TERMINAL_STATUSES,
+  requiresCancellationReason,
   resolveTenantId,
   shouldInitializeFirestoreData,
 } from '../../utils/authHelpers';
@@ -113,6 +115,7 @@ const ORDER_STATUS_OPTIONS: Array<{ value: OrderStatus; label: string }> = [
   { value: 'READY', label: 'Siap Antar/Ambil' },
   { value: 'COMPLETED', label: 'Selesai' },
   { value: 'CANCELLED', label: 'Dibatalkan' },
+  { value: 'VOIDED', label: 'Void' },
 ];
 
 function getStatusBadgeClass(status: OrderStatus): string {
@@ -137,8 +140,6 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
     tenantId,
     isAuthReady,
     isFirestoreAuthorized,
-    isFreeAccess,
-    openLogin,
     signOut,
     createStaffAccount,
     updateStaffAccount,
@@ -148,26 +149,26 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
 
   const activeTenantId = resolveTenantId(tenantId);
   const allowedTabs = useMemo(
-    () => getAllowedAdminTabs(adminProfile, isFreeAccess),
-    [adminProfile, isFreeAccess]
+    () => getAllowedAdminTabs(adminProfile),
+    [adminProfile]
   );
   const visibleTabs = useMemo(
     () => TAB_ITEMS.filter((item) => allowedTabs.includes(item.id)),
     [allowedTabs]
   );
-  const canManageMaster = canManageCatalogMaster(adminProfile, isFreeAccess);
-  const canAdjustStock = canAdjustOperationalStock(adminProfile, isFreeAccess);
-  const canManageSettings = canManageStoreSettings(adminProfile, isFreeAccess);
-  const canCancelOrders = canCancelOrVoidOrder(adminProfile, isFreeAccess);
+  const canManageMaster = canManageCatalogMaster(adminProfile);
+  const canAdjustStock = canAdjustOperationalStock(adminProfile);
+  const canManageSettings = canManageStoreSettings(adminProfile);
+  const canCancelOrders = canCancelOrVoidOrder(adminProfile);
   const allowedOrderStatusValues = useMemo(
-    () => getAllowedOrderStatusOptionsForRole(adminProfile, isFreeAccess),
-    [adminProfile, isFreeAccess]
+    () => getAllowedOrderStatusOptionsForRole(adminProfile),
+    [adminProfile]
   );
   const assignableStaffRoles = useMemo(
     () => getAssignableStaffRoles(adminProfile?.role),
     [adminProfile?.role]
   );
-  const canManageStaffAccounts = !isFreeAccess && hasRole(['SUPER_ADMIN', 'ADMIN']);
+  const canManageStaffAccounts = hasRole(['SUPER_ADMIN', 'ADMIN']);
 
   const [activeTab, setActiveTab] = useState<AdminTab>('OVERVIEW');
   const [overviewKpiScope, animateOverviewKpis] = useAnimate();
@@ -201,6 +202,12 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
     title: string;
     message: string;
     onConfirm: () => Promise<void>;
+  } | null>(null);
+  const [orderReasonPrompt, setOrderReasonPrompt] = useState<{
+    order: Order;
+    nextStatus: OrderStatus;
+    reason: string;
+    error?: string;
   } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -287,7 +294,7 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
       return;
     }
 
-    if (canSeedCatalog(adminProfile, isFreeAccess)) {
+    if (canSeedCatalog(adminProfile)) {
       void FirestoreService.initializeSeedDataIfEmpty();
     }
 
@@ -307,30 +314,34 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
       FirestoreService.subscribeAnalyticsDaily(setAnalyticsDaily),
     ];
     return () => unsubs.forEach((u) => u());
-  }, [isAuthReady, isFirestoreAuthorized, isFreeAccess, adminProfile?.role, adminProfile?.isActive]);
+  }, [isAuthReady, isFirestoreAuthorized, adminProfile?.role, adminProfile?.isActive]);
 
   useEffect(() => {
     if (!isAuthReady || !isFirestoreAuthorized || !canManageStaffAccounts) {
       setStaffUsers([]);
       return;
     }
-    const unsub = FirestoreService.subscribeStaffUsers((list) => {
-      const rank: Record<Role, number> = {
-        SUPER_ADMIN: 0,
-        ADMIN: 1,
-        MANAGER: 2,
-        CASHIER: 3,
-      };
-      setStaffUsers(
-        [...list].sort((a, b) => {
-          const rDiff = (rank[a.role] ?? 9) - (rank[b.role] ?? 9);
-          if (rDiff !== 0) return rDiff;
-          return (a.name || '').localeCompare(b.name || '');
-        })
-      );
-    });
+    const unsub = FirestoreService.subscribeStaffUsers(
+      (list) => {
+        const rank: Record<Role, number> = {
+          SUPER_ADMIN: 0,
+          ADMIN: 1,
+          MANAGER: 2,
+          CASHIER: 3,
+        };
+        setStaffUsers(
+          [...list].sort((a, b) => {
+            const rDiff = (rank[a.role] ?? 9) - (rank[b.role] ?? 9);
+            if (rDiff !== 0) return rDiff;
+            return (a.name || '').localeCompare(b.name || '');
+          })
+        );
+      },
+      undefined,
+      activeTenantId
+    );
     return () => unsub();
-  }, [isAuthReady, isFirestoreAuthorized, canManageStaffAccounts]);
+  }, [isAuthReady, isFirestoreAuthorized, canManageStaffAccounts, activeTenantId]);
 
   useEffect(() => {
     if (activeTab !== 'OVERVIEW') return;
@@ -559,13 +570,19 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
 
   const handleQuickAdjustStock = async (prod: Product, delta: number) => {
     const nextStock = Math.max(0, (Number(prod.stock) || 0) + delta);
-    await FirestoreService.saveProduct({
-      ...prod,
-      stockEnabled: true,
-      stock: nextStock,
-      isAvailable: nextStock > 0 ? prod.isAvailable : false,
-    });
-    showToast(`Stok "${prod.name}" diubah menjadi ${nextStock}.`);
+    try {
+      await FirestoreService.adjustProductStockWithAudit({
+        product: prod,
+        stockEnabled: true,
+        nextStock,
+        nextAvailable: nextStock > 0 ? prod.isAvailable : false,
+        actor: adminProfile,
+        reason: `Penyesuaian cepat stok (${delta >= 0 ? `+${delta}` : delta}) menjadi ${nextStock}`,
+      });
+      showToast(`Stok "${prod.name}" diubah menjadi ${nextStock}.`);
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Gagal menyesuaikan stok produk.');
+    }
   };
 
   // --- Excel Import Handlers ---
@@ -881,7 +898,7 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
               {adminProfile?.name || 'Admin LACI'}
             </p>
             <p className="text-[10px] text-[#9A9AA6] truncate">
-              {isFreeAccess ? 'Mode Uji Dev (Free Access)' : getRoleDisplayLabel(adminProfile?.role)}
+              {getRoleDisplayLabel(adminProfile?.role)}
             </p>
           </div>
           <button
@@ -894,31 +911,12 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
           </button>
           <button
             type="button"
-            onClick={() => {
-              if (isFreeAccess) {
-                openLogin();
-              } else {
-                void signOut();
-              }
-            }}
+            onClick={() => void signOut()}
             data-testid="admin-sidebar-auth-btn"
-            className={`w-full py-2.5 px-4 floating-pill-btn border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer ${
-              isFreeAccess
-                ? 'bg-[#FF4500]/12 border-[#FF4500]/35 hover:bg-[#FF4500]/20 text-[#FF7847]'
-                : 'bg-rose-500/12 border-rose-500/30 hover:bg-rose-500/20 text-rose-200'
-            }`}
+            className="w-full py-2.5 px-4 floating-pill-btn border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer bg-rose-500/12 border-rose-500/30 hover:bg-rose-500/20 text-rose-200"
           >
-            {isFreeAccess ? (
-              <>
-                <LogIn className="w-3.5 h-3.5" />
-                <span>Login / Log Out</span>
-              </>
-            ) : (
-              <>
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Log Out</span>
-              </>
-            )}
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Log Out</span>
           </button>
         </div>
       </aside>
@@ -942,7 +940,7 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
                 Panel Admin LACI
               </h1>
               <p className="text-[10px] text-[#9A9AA6] truncate">
-                {isFreeAccess ? 'Mode Uji Dev' : adminProfile?.name}
+                {adminProfile?.name}
               </p>
             </div>
           </div>
@@ -950,22 +948,12 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => {
-                if (isFreeAccess) {
-                  openLogin();
-                } else {
-                  void signOut();
-                }
-              }}
-              aria-label={isFreeAccess ? 'Login atau Log Out Staf' : 'Log Out'}
-              className={`px-3 py-1.5 floating-pill-btn border text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer ${
-                isFreeAccess
-                  ? 'bg-[#FF4500]/12 border-[#FF4500]/35 text-[#FF7847]'
-                  : 'bg-rose-500/15 border-rose-500/30 text-rose-200'
-              }`}
+              onClick={() => void signOut()}
+              aria-label="Log Out"
+              className="px-3 py-1.5 floating-pill-btn border text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer bg-rose-500/15 border-rose-500/30 text-rose-200"
             >
-              {isFreeAccess ? <LogIn className="w-3.5 h-3.5" /> : <LogOut className="w-3.5 h-3.5" />}
-              <span>{isFreeAccess ? 'Login' : 'Log Out'}</span>
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Log Out</span>
             </button>
             <button
               type="button"
@@ -1379,22 +1367,54 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
                             <select
                               aria-label={`Ubah status ${ord.orderNumber}`}
                               value={ord.status}
-                              disabled={!canCancelOrders && (ord.status === 'CANCELLED' || ord.status === 'VOIDED')}
+                              disabled={
+                                ORDER_TERMINAL_STATUSES.includes(ord.status) ||
+                                (ord.status === 'COMPLETED' && !canCancelOrders)
+                              }
                               onChange={async (e) => {
                                 const nextStatus = e.target.value as OrderStatus;
+                                if (nextStatus === ord.status) return;
                                 if (!allowedOrderStatusValues.includes(nextStatus)) {
-                                  showToast('Peran Anda tidak diizinkan membatalkan pesanan.');
+                                  showToast('Peran Anda tidak diizinkan mengubah ke status tersebut.');
                                   return;
                                 }
-                                await FirestoreService.updateOrderStatus(ord.id, nextStatus);
-                                showToast(`Status ${ord.orderNumber} diubah ke ${nextStatus}.`);
+                                if (requiresCancellationReason(nextStatus)) {
+                                  setOrderReasonPrompt({
+                                    order: ord,
+                                    nextStatus,
+                                    reason: '',
+                                  });
+                                  return;
+                                }
+                                try {
+                                  await FirestoreService.updateOrderStatus(ord.id, nextStatus, {
+                                    fromStatus: ord.status,
+                                    actor: adminProfile,
+                                    orderNumber: ord.orderNumber,
+                                  });
+                                  showToast(
+                                    `Status ${ord.orderNumber} diubah ke ${formatOrderStatusLabel(nextStatus)}.`
+                                  );
+                                } catch (err: unknown) {
+                                  showToast(
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Gagal mengubah status pesanan.'
+                                  );
+                                }
                               }}
                               className="px-2.5 py-1.5 rounded-xl bg-[#1C1C22] border border-white/10 text-[11px] font-bold text-[#F5F5F7] disabled:opacity-60"
                             >
                               {ORDER_STATUS_OPTIONS.filter(
                                 (st) =>
-                                  allowedOrderStatusValues.includes(st.value) ||
-                                  st.value === ord.status
+                                  st.value === ord.status ||
+                                  (allowedOrderStatusValues.includes(st.value) &&
+                                    canTransitionOrderStatus(
+                                      adminProfile,
+                                      ord.status,
+                                      st.value,
+                                      'reason-preview'
+                                    ).allowed)
                               ).map((st) => (
                                 <option key={st.value} value={st.value}>
                                   {st.label}
@@ -1520,15 +1540,27 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
                                   type="button"
                                   disabled={!canAdjustStock}
                                   onClick={async () => {
-                                    await FirestoreService.saveProduct({
-                                      ...prod,
-                                      isAvailable: !prod.isAvailable,
-                                    });
-                                    showToast(
-                                      `"${prod.name}" ditandai ${
-                                        !prod.isAvailable ? 'Tersedia' : 'Habis'
-                                      }.`
-                                    );
+                                    try {
+                                      await FirestoreService.adjustProductStockWithAudit({
+                                        product: prod,
+                                        nextAvailable: !prod.isAvailable,
+                                        actor: adminProfile,
+                                        reason: `Ubah ketersediaan "${prod.name}" menjadi ${
+                                          !prod.isAvailable ? 'Tersedia' : 'Habis'
+                                        }`,
+                                      });
+                                      showToast(
+                                        `"${prod.name}" ditandai ${
+                                          !prod.isAvailable ? 'Tersedia' : 'Habis'
+                                        }.`
+                                      );
+                                    } catch (err: unknown) {
+                                      showToast(
+                                        err instanceof Error
+                                          ? err.message
+                                          : 'Gagal memperbarui ketersediaan produk.'
+                                      );
+                                    }
                                   }}
                                   className={`px-2 py-1 rounded-lg text-[10px] font-bold border ${
                                     canAdjustStock ? 'cursor-pointer' : 'cursor-default opacity-70'
@@ -1761,8 +1793,8 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
                   categories={categories}
                   snapshots={promotionSnapshots}
                   tenantId={activeTenantId}
-                  canEditPromos={canEditPromos(adminProfile, isFreeAccess)}
-                  canDeletePromos={canDeletePromos(adminProfile, isFreeAccess)}
+                  canEditPromos={canEditPromos(adminProfile)}
+                  canDeletePromos={canDeletePromos(adminProfile)}
                   onToast={showToast}
                   onRequestDelete={setDeleteConfirm}
                 />
@@ -1790,12 +1822,10 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
                         <div className="flex justify-between gap-2">
                           <span className="text-[#9A9AA6]">Peran</span>
                           <span className="font-bold text-[#FF7847]">
-                            {isFreeAccess
-                              ? 'Mode Uji Dev (Free Access)'
-                              : getRoleDisplayLabel(adminProfile?.role)}
+                            {getRoleDisplayLabel(adminProfile?.role)}
                           </span>
                         </div>
-                        {!isFreeAccess && adminProfile?.email && (
+                        {adminProfile?.email && (
                           <div className="flex justify-between gap-2">
                             <span className="text-[#9A9AA6]">Email</span>
                             <span className="font-semibold text-[#D1D1DA] truncate">
@@ -1805,25 +1835,14 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
                         )}
                       </div>
 
-                      {isFreeAccess ? (
-                        <button
-                          type="button"
-                          onClick={openLogin}
-                          className="w-full clay-button-primary py-3 px-4 text-xs flex items-center justify-center gap-2 cursor-pointer"
-                        >
-                          <LogIn className="w-4 h-4" />
-                          <span>Masuk Akun Staf</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => void signOut()}
-                          className="w-full py-3 px-4 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-                        >
-                          <LogOut className="w-4 h-4" />
-                          <span>Log Out</span>
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => void signOut()}
+                        className="w-full py-3 px-4 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <LogOut className="w-4 h-4" />
+                        <span>Log Out</span>
+                      </button>
                     </div>
 
                     <div className="clay-card rounded-2xl p-5 space-y-4">
@@ -3054,6 +3073,115 @@ export const AdminPanelLayout: React.FC<AdminPanelLayoutProps> = ({ onBackToPos 
             </button>
           </div>
         </div>
+      </Modal>
+
+      {/* ORDER CANCEL / VOID REASON MODAL */}
+      <Modal
+        isOpen={Boolean(orderReasonPrompt)}
+        onClose={() => !isSaving && setOrderReasonPrompt(null)}
+        title={
+          orderReasonPrompt?.nextStatus === 'VOIDED'
+            ? `Void Transaksi ${orderReasonPrompt?.order.orderNumber || ''}`
+            : `Batalkan Pesanan ${orderReasonPrompt?.order.orderNumber || ''}`
+        }
+        maxWidth="max-w-sm"
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!orderReasonPrompt) return;
+            const clean = orderReasonPrompt.reason.trim();
+            if (clean.length < 3) {
+              setOrderReasonPrompt({
+                ...orderReasonPrompt,
+                error: 'Masukkan alasan minimal 3 karakter untuk audit log.',
+              });
+              return;
+            }
+            try {
+              setIsSaving(true);
+              await FirestoreService.updateOrderStatus(
+                orderReasonPrompt.order.id,
+                orderReasonPrompt.nextStatus,
+                {
+                  fromStatus: orderReasonPrompt.order.status,
+                  reason: clean,
+                  actor: adminProfile,
+                  orderNumber: orderReasonPrompt.order.orderNumber,
+                }
+              );
+              showToast(
+                `Pesanan ${orderReasonPrompt.order.orderNumber} diubah menjadi ${formatOrderStatusLabel(orderReasonPrompt.nextStatus)}.`
+              );
+              setOrderReasonPrompt(null);
+            } catch (err: unknown) {
+              setOrderReasonPrompt({
+                ...orderReasonPrompt,
+                error:
+                  err instanceof Error
+                    ? err.message
+                    : 'Gagal memproses pembatalan/void pesanan.',
+              });
+            } finally {
+              setIsSaving(false);
+            }
+          }}
+          className="space-y-3"
+        >
+          <p className="text-xs text-[#D1D1DA] leading-relaxed">
+            Status ini bersifat final dan tidak dapat dibuka kembali. Catat alasan untuk audit trail.
+          </p>
+          <div>
+            <label
+              htmlFor="order-cancel-reason"
+              className="block text-xs font-bold text-[#D1D1DA] mb-1"
+            >
+              Alasan {orderReasonPrompt?.nextStatus === 'VOIDED' ? 'Void' : 'Pembatalan'}
+            </label>
+            <textarea
+              id="order-cancel-reason"
+              rows={3}
+              required
+              value={orderReasonPrompt?.reason || ''}
+              onChange={(e) =>
+                orderReasonPrompt &&
+                setOrderReasonPrompt({
+                  ...orderReasonPrompt,
+                  reason: e.target.value,
+                  error: undefined,
+                })
+              }
+              placeholder="Contoh: Pelanggan membatalkan pesanan / kesalahan input kasir"
+              className="w-full px-3 py-2 rounded-xl bg-[#1C1C22] border border-white/10 text-xs text-[#F5F5F7] resize-none focus:outline-hidden focus:border-[#FF4500]"
+            />
+            {orderReasonPrompt?.error && (
+              <p className="text-[11px] font-semibold text-rose-300 mt-1">
+                {orderReasonPrompt.error}
+              </p>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => setOrderReasonPrompt(null)}
+              className="clay-button-secondary py-2.5 px-4 text-xs cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={isSaving}
+              className="flex-1 py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold cursor-pointer"
+            >
+              {isSaving
+                ? 'Menyimpan...'
+                : orderReasonPrompt?.nextStatus === 'VOIDED'
+                ? 'Konfirmasi Void'
+                : 'Konfirmasi Batal'}
+            </button>
+          </div>
+        </form>
       </Modal>
 
       <ThermalReceiptModal

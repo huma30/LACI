@@ -44,6 +44,7 @@ interface PosPaymentModalProps {
   mixMatchDiscount: number;
   manualDiscount: number;
   total: number;
+  cashierUid?: string;
   cashierName: string;
   tenantId?: string;
   settings?: StoreSettings | null;
@@ -62,6 +63,7 @@ export const PosPaymentModal: React.FC<PosPaymentModalProps> = ({
   mixMatchDiscount,
   manualDiscount,
   total,
+  cashierUid,
   cashierName,
   tenantId,
   settings,
@@ -264,6 +266,7 @@ export const PosPaymentModal: React.FC<PosPaymentModalProps> = ({
           : 0;
 
       const orderPayload: Omit<Order, 'id' | 'orderNumber' | 'createdAt'> = {
+        tenantId: resolveTenantId(tenantId),
         source: 'POS',
         status: 'COMPLETED',
         customer: {
@@ -293,6 +296,7 @@ export const PosPaymentModal: React.FC<PosPaymentModalProps> = ({
             ? parsedCash
             : checkoutTotals.total,
         change: authoritativeChange,
+        cashierUid,
         cashierName,
         idempotencyKey: idempotencyKeyRef.current || undefined,
       };

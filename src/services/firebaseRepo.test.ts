@@ -4,7 +4,6 @@ import {
   FIREBASE_REPOSITORY_ID,
   FIREBASE_REPOSITORY_PATH,
   getRepositoryCollectionPath,
-  sanitizeFreeAccessOrderCustomer,
   stripUndefinedDeep,
 } from './firebaseRepo.ts';
 
@@ -14,22 +13,6 @@ test('uses repositories/laci namespace for all LACI Firebase collections', () =>
   assert.equal(getRepositoryCollectionPath('products'), 'repositories/laci/products');
   assert.equal(getRepositoryCollectionPath('orders'), 'repositories/laci/orders');
   assert.equal(getRepositoryCollectionPath('settings'), 'repositories/laci/settings');
-});
-
-test('sanitizes Free Access order customer info without exposing phone PII and preserves delivery address', () => {
-  const sanitized = sanitizeFreeAccessOrderCustomer({
-    name: '  Meja 3  ',
-    whatsapp: '081234567890',
-    address: '  Jl. Braga No. 12 Bandung  ',
-  });
-  assert.deepEqual(sanitized, {
-    name: 'Meja 3',
-    whatsapp: '-',
-    address: 'Jl. Braga No. 12 Bandung',
-  });
-
-  const fallback = sanitizeFreeAccessOrderCustomer({ name: '   ', address: '   ' });
-  assert.deepEqual(fallback, { name: 'Pelanggan Kasir', whatsapp: '-' });
 });
 
 test('stripUndefinedDeep removes undefined keys recursively for Firestore writes', () => {
