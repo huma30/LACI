@@ -6,13 +6,17 @@ import {
   StoreSettings,
 } from '../types';
 
-export const LACI_BRAND_LOGO = '/assets/aistudio/73153f1f-13e0-4530-9645-d39baa44893b_03362519.webp';
-export const LACI_RECEIPT_LOGO = '/assets/aistudio/73153f1f-13e0-4530-9645-d39baa44893b_03362519.webp';
+export const LACI_BRAND_LOGO = './assets/aistudio/73153f1f-13e0-4530-9645-d39baa44893b_03362519.webp';
+export const LACI_RECEIPT_LOGO = './assets/aistudio/73153f1f-13e0-4530-9645-d39baa44893b_03362519.webp';
 export const LEGACY_DEFAULT_LOGO = '/src/assets/images/laci_brand_logo_1797606870430.jpg';
 
 export function resolveBrandLogoUrl(url?: string | null): string {
   const trimmed = (url || '').trim();
-  if (!trimmed || trimmed === LEGACY_DEFAULT_LOGO) {
+  if (
+    !trimmed ||
+    trimmed === LEGACY_DEFAULT_LOGO ||
+    trimmed === '/assets/aistudio/73153f1f-13e0-4530-9645-d39baa44893b_03362519.webp'
+  ) {
     return LACI_BRAND_LOGO;
   }
   return trimmed;
@@ -149,7 +153,7 @@ export const SEED_PRODUCTS: Product[] = [
     description: 'Kerupuk aci, makaroni, sosis, bakso, sawi hijau, dan kuah kencur autentik.',
     price: 18000,
     categoryId: 'cat-seblak',
-    imageUrl: '/src/assets/images/menu_seblak_1797606872971.jpg',
+    imageUrl: './src/assets/images/menu_seblak_1797606872971.jpg',
     isActive: true,
     isAvailable: true,
     stockEnabled: true,
@@ -163,7 +167,7 @@ export const SEED_PRODUCTS: Product[] = [
     description: 'Seblak pedas gurih dengan tulangan sapi empuk dan aroma daun jeruk.',
     price: 24000,
     categoryId: 'cat-seblak',
-    imageUrl: '/src/assets/images/menu_seblak_1797606872971.jpg',
+    imageUrl: './src/assets/images/menu_seblak_1797606872971.jpg',
     isActive: true,
     isAvailable: true,
     stockEnabled: true,
@@ -177,7 +181,7 @@ export const SEED_PRODUCTS: Product[] = [
     description: 'Mie kenyal racikan chili oil bawang putih goreng, pangsit rebus, dan taburan ayam.',
     price: 16000,
     categoryId: 'cat-mie-baci',
-    imageUrl: '/src/assets/images/menu_mie_bakso_1797606873376.jpg',
+    imageUrl: './src/assets/images/menu_mie_bakso_1797606873376.jpg',
     isActive: true,
     isAvailable: true,
     wholesaleTiers: [
@@ -193,7 +197,7 @@ export const SEED_PRODUCTS: Product[] = [
     description: '8 butir baso aci isi tulang rangu, pilus cikur, cuanki lidah, dan jeruk limau.',
     price: 17000,
     categoryId: 'cat-mie-baci',
-    imageUrl: '/src/assets/images/menu_mie_bakso_1797606873376.jpg',
+    imageUrl: './src/assets/images/menu_mie_bakso_1797606873376.jpg',
     isActive: true,
     isAvailable: true,
     stockEnabled: true,
@@ -207,7 +211,7 @@ export const SEED_PRODUCTS: Product[] = [
     description: 'Tahu putih renyah digoreng dadakan, cocok untuk racikan porsi bumbu tabur.',
     price: 2500,
     categoryId: 'cat-gorengan',
-    imageUrl: '/src/assets/images/menu_ceker_gorengan_1797606873037.jpg',
+    imageUrl: './src/assets/images/menu_ceker_gorengan_1797606873037.jpg',
     isActive: true,
     isAvailable: true,
     stockEnabled: true,
@@ -222,7 +226,7 @@ export const SEED_PRODUCTS: Product[] = [
     description: 'Tempe tipis balut tepung daun bawang renyah, nikmat pakai bumbu balado/keju.',
     price: 2500,
     categoryId: 'cat-gorengan',
-    imageUrl: '/src/assets/images/menu_ceker_gorengan_1797606873037.jpg',
+    imageUrl: './src/assets/images/menu_ceker_gorengan_1797606873037.jpg',
     isActive: true,
     isAvailable: true,
     stockEnabled: true,
@@ -236,7 +240,7 @@ export const SEED_PRODUCTS: Product[] = [
     description: 'Cireng renyah di luar kenyal di dalam, siap tabur bumbu favorit.',
     price: 2500,
     categoryId: 'cat-gorengan',
-    imageUrl: '/src/assets/images/menu_ceker_gorengan_1797606873037.jpg',
+    imageUrl: './src/assets/images/menu_ceker_gorengan_1797606873037.jpg',
     isActive: true,
     isAvailable: true,
     stockEnabled: true,
@@ -250,7 +254,7 @@ export const SEED_PRODUCTS: Product[] = [
     description: 'Otak-otak ikan gurih digoreng garing untuk camilan berbagi.',
     price: 3000,
     categoryId: 'cat-gorengan',
-    imageUrl: '/src/assets/images/menu_ceker_gorengan_1797606873037.jpg',
+    imageUrl: './src/assets/images/menu_ceker_gorengan_1797606873037.jpg',
     isActive: true,
     isAvailable: true,
     stockEnabled: true,
@@ -264,7 +268,7 @@ export const SEED_PRODUCTS: Product[] = [
     description: 'Ceker empuk berbumbu sambal cabai rawit merah dan serai wangi.',
     price: 15000,
     categoryId: 'cat-camilan',
-    imageUrl: '/src/assets/images/menu_ceker_gorengan_1797606873037.jpg',
+    imageUrl: './src/assets/images/menu_ceker_gorengan_1797606873037.jpg',
     isActive: true,
     isAvailable: true,
     modifierGroupIds: ['mod-level-pedas'],
@@ -276,7 +280,7 @@ export const SEED_PRODUCTS: Product[] = [
     description: 'Pangsit isian ayam giling berbumbu, digoreng renyah lengkap dengan saus cocol.',
     price: 12000,
     categoryId: 'cat-camilan',
-    imageUrl: '/src/assets/images/menu_ceker_gorengan_1797606873037.jpg',
+    imageUrl: './src/assets/images/menu_ceker_gorengan_1797606873037.jpg',
     isActive: true,
     isAvailable: true,
     wholesaleTiers: [{ minQty: 3, price: 10500 }],
@@ -288,7 +292,7 @@ export const SEED_PRODUCTS: Product[] = [
     description: 'Seduhan teh melati pilihan dengan gula batu cair asli.',
     price: 5000,
     categoryId: 'cat-minuman',
-    imageUrl: '/src/assets/images/menu_minuman_es_1797606871438.jpg',
+    imageUrl: './src/assets/images/menu_minuman_es_1797606871438.jpg',
     isActive: true,
     isAvailable: true,
     modifierGroupIds: ['mod-es-gula'],
@@ -300,7 +304,7 @@ export const SEED_PRODUCTS: Product[] = [
     description: 'Cincau hitam segar, susu full cream, dan sirup gula aren organik.',
     price: 10000,
     categoryId: 'cat-minuman',
-    imageUrl: '/src/assets/images/menu_minuman_es_1797606871438.jpg',
+    imageUrl: './src/assets/images/menu_minuman_es_1797606871438.jpg',
     isActive: true,
     isAvailable: true,
     wholesaleTiers: [{ minQty: 4, price: 8500 }],
