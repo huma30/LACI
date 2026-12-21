@@ -1,8 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   User,
+  GoogleAuthProvider,
   onAuthStateChanged,
   signInWithEmailAndPassword,
+  signInWithPopup,
   signOut as firebaseSignOut,
   sendPasswordResetEmail,
   createUserWithEmailAndPassword,
@@ -42,6 +44,7 @@ interface AuthContextType {
   openLogin: () => void;
   closeLogin: () => void;
   signIn: (email: string, pass: string) => Promise<void>;
+  signInWithGoogle: () => Promise<void>;
   registerWithPassword: (email: string, pass: string, name: string) => Promise<void>;
   resendVerificationEmail: () => Promise<void>;
   refreshVerificationStatus: () => Promise<boolean>;
@@ -106,106 +109,134 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const attachRealtimeAdminProfile = useCallback(
     (user: User) => {
-      cleanupProfileListener();
+      const startListener = (allowTokenRefreshRetry: boolean) => {
+        cleanupProfileListener();
 
-      if (!user.emailVerified) {
-        setPendingVerificationEmail(user.email || null);
-        setAdminProfile(null);
-        setIsLoading(false);
-        setIsAuthReady(true);
-        return;
-      }
+        if (!user.emailVerified) {
+          setPendingVerificationEmail(user.email || null);
+          setAdminProfile(null);
+          setIsLoading(false);
+          setIsAuthReady(true);
+          return;
+        }
 
-      setPendingVerificationEmail(null);
-      const adminRef = doc(db, 'admins', user.uid);
-      let ownerBootstrapAttempted = false;
+        setPendingVerificationEmail(null);
+        const adminRef = doc(db, 'admins', user.uid);
+        let ownerBootstrapAttempted = false;
 
-      profileUnsubRef.current = onSnapshot(
-        adminRef,
-        (adminSnap) => {
-          if (adminSnap.exists()) {
-            const raw = adminSnap.data() as Omit<AdminUser, 'id'>;
-            if (!raw.isActive) {
+        profileUnsubRef.current = onSnapshot(
+          adminRef,
+          (adminSnap) => {
+            if (adminSnap.exists()) {
+              const raw = adminSnap.data() as Omit<AdminUser, 'id'>;
+              if (!raw.isActive) {
+                void rejectSession(
+                  'Akun kasir/admin Anda saat ini dinonaktifkan oleh Owner/Admin.',
+                  true
+                );
+                return;
+              }
+
+              const hydratedProfile: AdminUser = {
+                id: adminSnap.id,
+                uid: raw.uid || user.uid,
+                tenantId: resolveTenantId(raw.tenantId),
+                email: raw.email,
+                name: raw.name,
+                role: raw.role,
+                isActive: raw.isActive,
+                lastLoginAt: raw.lastLoginAt,
+                createdAt: raw.createdAt,
+                updatedAt: raw.updatedAt,
+              };
+
+              setAuthError(null);
+              setIsLoginOpen(false);
+              setAdminProfile(hydratedProfile);
+              setIsLoading(false);
+              setIsAuthReady(true);
+
+              // Sync lastLoginAt once per sign-in session (outside snapshot recursion)
+              if (lastLoginSyncedUidRef.current !== user.uid) {
+                lastLoginSyncedUidRef.current = user.uid;
+                const now = new Date().toISOString();
+                void setDoc(
+                  adminRef,
+                  {
+                    tenantId: hydratedProfile.tenantId,
+                    lastLoginAt: now,
+                    updatedAt: now,
+                  },
+                  { merge: true }
+                ).catch((err) => {
+                  reportFirestoreError(err, OperationType.UPDATE, `admins/${user.uid}`);
+                });
+              }
+            } else {
+              const isOwner = user.email?.toLowerCase() === OWNER_EMAIL.toLowerCase();
+              if (isOwner && !ownerBootstrapAttempted) {
+                ownerBootstrapAttempted = true;
+                const now = new Date().toISOString();
+                const newOwnerPayload = {
+                  uid: user.uid,
+                  tenantId: resolveTenantId(undefined),
+                  email: (user.email || OWNER_EMAIL).trim().toLowerCase(),
+                  name: (user.displayName || '').trim().slice(0, 100) || 'Owner LACI',
+                  role: 'SUPER_ADMIN' as Role,
+                  isActive: true,
+                  lastLoginAt: now,
+                  createdAt: now,
+                  updatedAt: now,
+                };
+                lastLoginSyncedUidRef.current = user.uid;
+                void setDoc(adminRef, newOwnerPayload).catch((err) => {
+                  reportFirestoreError(err, OperationType.CREATE, `admins/${user.uid}`);
+                  void rejectSession('Gagal membuat profil Owner di server.', true);
+                });
+                return;
+              }
+
               void rejectSession(
-                'Akun kasir/admin Anda saat ini dinonaktifkan oleh Owner/Admin.',
+                'Akun ini belum terdaftar atau aksesnya telah dicabut. Minta Owner/Admin mengaktifkan akun Anda.',
                 true
               );
+            }
+          },
+          (err) => {
+            const code =
+              typeof err === 'object' && err !== null && 'code' in err
+                ? String((err as { code?: unknown }).code || '')
+                : '';
+            if (code === 'permission-denied' && allowTokenRefreshRetry) {
+              cleanupProfileListener();
+              void user
+                .reload()
+                .then(() => user.getIdToken(true))
+                .then(() => {
+                  if (auth.currentUser?.uid === user.uid) {
+                    startListener(false);
+                  }
+                })
+                .catch(() => {
+                  reportFirestoreError(err, OperationType.GET, `admins/${user.uid}`);
+                  void rejectSession(
+                    'Gagal memverifikasi status otoritas akun secara real-time dari server.',
+                    false
+                  );
+                });
               return;
             }
 
-            const hydratedProfile: AdminUser = {
-              id: adminSnap.id,
-              uid: raw.uid || user.uid,
-              tenantId: resolveTenantId(raw.tenantId),
-              email: raw.email,
-              name: raw.name,
-              role: raw.role,
-              isActive: raw.isActive,
-              lastLoginAt: raw.lastLoginAt,
-              createdAt: raw.createdAt,
-              updatedAt: raw.updatedAt,
-            };
-
-            setAuthError(null);
-            setIsLoginOpen(false);
-            setAdminProfile(hydratedProfile);
-            setIsLoading(false);
-            setIsAuthReady(true);
-
-            // Sync lastLoginAt once per sign-in session (outside snapshot recursion)
-            if (lastLoginSyncedUidRef.current !== user.uid) {
-              lastLoginSyncedUidRef.current = user.uid;
-              const now = new Date().toISOString();
-              void setDoc(
-                adminRef,
-                {
-                  tenantId: hydratedProfile.tenantId,
-                  lastLoginAt: now,
-                  updatedAt: now,
-                },
-                { merge: true }
-              ).catch((err) => {
-                reportFirestoreError(err, OperationType.UPDATE, `admins/${user.uid}`);
-              });
-            }
-          } else {
-            const isOwner = user.email?.toLowerCase() === OWNER_EMAIL.toLowerCase();
-            if (isOwner && !ownerBootstrapAttempted) {
-              ownerBootstrapAttempted = true;
-              const now = new Date().toISOString();
-              const newOwnerPayload = {
-                uid: user.uid,
-                tenantId: resolveTenantId(undefined),
-                email: user.email || OWNER_EMAIL,
-                name: user.displayName || 'Owner LACI',
-                role: 'SUPER_ADMIN' as Role,
-                isActive: true,
-                lastLoginAt: now,
-                createdAt: now,
-                updatedAt: now,
-              };
-              lastLoginSyncedUidRef.current = user.uid;
-              void setDoc(adminRef, newOwnerPayload).catch((err) => {
-                reportFirestoreError(err, OperationType.CREATE, `admins/${user.uid}`);
-                void rejectSession('Gagal membuat profil Owner di server.', true);
-              });
-              return;
-            }
-
+            reportFirestoreError(err, OperationType.GET, `admins/${user.uid}`);
             void rejectSession(
-              'Akun ini belum terdaftar atau aksesnya telah dicabut. Minta Owner/Admin mengaktifkan akun Anda.',
-              true
+              'Gagal memverifikasi status otoritas akun secara real-time dari server.',
+              false
             );
           }
-        },
-        (err) => {
-          reportFirestoreError(err, OperationType.GET, `admins/${user.uid}`);
-          void rejectSession(
-            'Gagal memverifikasi status otoritas akun secara real-time dari server.',
-            false
-          );
-        }
-      );
+        );
+      };
+
+      startListener(true);
     },
     [cleanupProfileListener, rejectSession]
   );
@@ -265,6 +296,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const signInWithGoogle = async () => {
+    setAuthError(null);
+    retainLoginOnSignOutRef.current = true;
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      const result = await signInWithPopup(auth, provider);
+      await result.user.getIdToken(true);
+    } catch (err) {
+      setAdminProfile(null);
+      setIsLoginOpen(true);
+      throw err;
+    }
+  };
+
   const registerWithPassword = async (email: string, pass: string, name: string) => {
     setAuthError(null);
     retainLoginOnSignOutRef.current = true;
@@ -287,6 +333,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!auth.currentUser) return false;
     await auth.currentUser.reload();
     if (auth.currentUser.emailVerified) {
+      await auth.currentUser.getIdToken(true);
       attachRealtimeAdminProfile(auth.currentUser);
       return true;
     }
@@ -438,6 +485,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         openLogin,
         closeLogin,
         signIn,
+        signInWithGoogle,
         registerWithPassword,
         resendVerificationEmail,
         refreshVerificationStatus,

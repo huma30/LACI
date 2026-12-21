@@ -382,6 +382,16 @@ export function mapFirebaseAuthErrorMessage(err: unknown): string {
       return 'Password terlalu lemah. Gunakan minimal 6 karakter.';
     case 'auth/operation-not-allowed':
       return 'Login Email/Password belum diaktifkan di Firebase Console (Authentication → Sign-in method).';
+    case 'auth/popup-closed-by-user':
+      return 'Jendela login Google ditutup sebelum selesai.';
+    case 'auth/popup-blocked':
+      return 'Popup login Google diblokir browser. Izinkan popup untuk situs ini lalu coba lagi.';
+    case 'auth/cancelled-popup-request':
+      return 'Permintaan login Google dibatalkan. Silakan coba lagi.';
+    case 'auth/unauthorized-domain':
+      return 'Domain situs ini belum didaftarkan di Firebase Console (Authentication → Settings → Authorized domains).';
+    case 'auth/account-exists-with-different-credential':
+      return 'Email ini sudah terdaftar dengan metode masuk lain. Masuk menggunakan Email & Password Anda.';
     case 'auth/too-many-requests':
       return 'Terlalu banyak percobaan masuk. Coba lagi beberapa saat.';
     case 'auth/network-request-failed':

@@ -187,6 +187,12 @@ test('mapFirebaseAuthErrorMessage returns friendly Indonesian guidance', () => {
     mapFirebaseAuthErrorMessage({ code: 'auth/email-already-in-use' }),
     'Email ini sudah terdaftar. Silakan masuk menggunakan password Anda.'
   );
+  assert.ok(
+    mapFirebaseAuthErrorMessage({ code: 'auth/popup-blocked' }).includes('Popup login Google')
+  );
+  assert.ok(
+    mapFirebaseAuthErrorMessage({ code: 'auth/unauthorized-domain' }).includes('Authorized domains')
+  );
 });
 
 test('order status state machine enforces forward flow, admin-only cancel/void with reason, and terminal locks', () => {

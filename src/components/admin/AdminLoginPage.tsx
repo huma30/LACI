@@ -26,6 +26,7 @@ type AuthMode = 'LOGIN' | 'REGISTER' | 'RESET';
 export const AdminLoginPage: React.FC = () => {
   const {
     signIn,
+    signInWithGoogle,
     registerWithPassword,
     sendPasswordReset,
     resendVerificationEmail,
@@ -50,6 +51,7 @@ export const AdminLoginPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
@@ -144,7 +146,21 @@ export const AdminLoginPage: React.FC = () => {
     }
   };
 
+  const handleGoogleSignIn = async () => {
+    setLocalError(null);
+    setInfoMessage(null);
+    try {
+      setIsGoogleSubmitting(true);
+      await signInWithGoogle();
+    } catch (err) {
+      setLocalError(mapFirebaseAuthErrorMessage(err));
+    } finally {
+      setIsGoogleSubmitting(false);
+    }
+  };
+
   const activeError = localError || authError;
+  const anySubmitting = isSubmitting || isGoogleSubmitting;
 
   return (
     <div className="min-h-screen bg-[#0A0A0C] text-[#F5F5F7] flex items-center justify-center p-4 sm:p-6 relative overflow-hidden">
@@ -174,33 +190,72 @@ export const AdminLoginPage: React.FC = () => {
         </div>
 
         {!pendingVerificationEmail && mode !== 'RESET' && (
-          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#1C1C22] border border-white/10">
+          <div className="space-y-4">
             <button
               type="button"
-              aria-pressed={mode === 'LOGIN'}
-              onClick={() => switchMode('LOGIN')}
-              className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors duration-75 cursor-pointer ${
-                mode === 'LOGIN'
-                  ? 'bg-[#FF4500] text-white shadow-sm'
-                  : 'text-[#9A9AA6] hover:text-[#F5F5F7]'
-              }`}
+              disabled={anySubmitting}
+              onClick={handleGoogleSignIn}
+              className="w-full py-2.5 px-4 rounded-2xl bg-[#F5F5F7] hover:bg-white text-[#0A0A0C] text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2.5 shadow-sm transition-colors duration-75 disabled:opacity-60 cursor-pointer"
             >
-              <KeyRound className="w-3.5 h-3.5" />
-              <span>Masuk</span>
+              {isGoogleSubmitting ? (
+                <Loader2 className="w-4 h-4 animate-spin text-[#0A0A0C]" />
+              ) : (
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#4285F4"
+                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.09.73-2.48 1.16-4.22 1.16-3.24 0-5.99-2.19-6.97-5.14H1.02v3.14C3.03 21.14 7.21 24 12 24z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.03 14.01c-.25-.73-.39-1.51-.39-2.31s.14-1.58.39-2.31V6.25H1.02C.37 7.55 0 9.01 0 11.7c0 2.69.37 4.15 1.02 5.45l4.01-3.14z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 4.55c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.07 1.09 15.3 0 12 0 7.21 0 3.03 2.86 1.02 7.05l4.01 3.14c.98-2.95 3.73-5.64 6.97-5.64z"
+                  />
+                </svg>
+              )}
+              <span>Masuk dengan Google</span>
             </button>
-            <button
-              type="button"
-              aria-pressed={mode === 'REGISTER'}
-              onClick={() => switchMode('REGISTER')}
-              className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors duration-75 cursor-pointer ${
-                mode === 'REGISTER'
-                  ? 'bg-[#FF4500] text-white shadow-sm'
-                  : 'text-[#9A9AA6] hover:text-[#F5F5F7]'
-              }`}
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>Buat Akun</span>
-            </button>
+
+            <div className="flex items-center gap-3 text-[11px] font-semibold text-[#6E6E7A]">
+              <div className="h-px flex-1 bg-white/10" />
+              <span>atau dengan email</span>
+              <div className="h-px flex-1 bg-white/10" />
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#1C1C22] border border-white/10">
+              <button
+                type="button"
+                aria-pressed={mode === 'LOGIN'}
+                onClick={() => switchMode('LOGIN')}
+                className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors duration-75 cursor-pointer ${
+                  mode === 'LOGIN'
+                    ? 'bg-[#FF4500] text-white shadow-sm'
+                    : 'text-[#9A9AA6] hover:text-[#F5F5F7]'
+                }`}
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>Masuk</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={mode === 'REGISTER'}
+                onClick={() => switchMode('REGISTER')}
+                className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors duration-75 cursor-pointer ${
+                  mode === 'REGISTER'
+                    ? 'bg-[#FF4500] text-white shadow-sm'
+                    : 'text-[#9A9AA6] hover:text-[#F5F5F7]'
+                }`}
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>Buat Akun</span>
+              </button>
+            </div>
           </div>
         )}
 
@@ -403,7 +458,7 @@ export const AdminLoginPage: React.FC = () => {
 
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={anySubmitting}
               className="clay-button-primary w-full py-3 px-4 text-sm flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
             >
               {isSubmitting ? (
